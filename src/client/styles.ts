@@ -175,6 +175,18 @@ const CSS = `
 .dshAnywhereSignedOutTitle { font-size: 14px; }
 .dshAnywhereSignedOutDescription { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
 .dshAnywhereSignIn { min-width: 72px; }
+.dshAnywhereSiteNotice { margin-top: 4px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.dshAnywhereCustomSection { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; margin-top: 4px; }
+.dshAnywhereCustomToggle {
+  padding: 2px 6px; border: 0; border-radius: var(--dsw-radius-xs, 4px); background: transparent;
+  color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 12px; line-height: 18px;
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
+.dshAnywhereCustomToggle:hover:not(:disabled) { color: var(--dsw-alias-label-primary); }
+.dshAnywhereCustomToggle:disabled { cursor: default; opacity: .5; }
+.dshAnywhereCustomForm { display: flex; align-items: center; gap: 8px; width: min(100%, 380px); }
+.dshAnywhereCustomForm > :first-child { flex: 1; min-width: 0; }
+.dshAnywhereCustomError { width: min(100%, 380px); text-align: left; }
 .dshAnywhereAmountColumn { display: flex; flex-direction: column; align-items: flex-end; }
 .dshAnywhereAmount { font-size: 18px; font-weight: 510; line-height: 28px; }
 

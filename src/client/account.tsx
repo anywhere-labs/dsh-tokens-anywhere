@@ -5,13 +5,13 @@
  * lead to what only this account has: its models, its usage, its settings on this computer, and how the page shows:
  * where besides Settings, and in which currency.
  */
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import {
-  Button, IconRefreshOutlineRegular, IconRightUpOutlineRegular, IconUserOutlineRegular, SegmentedTabs, Tag, type SegmentedTab,
+  Button, IconRefreshOutlineRegular, IconRightUpOutlineRegular, IconUserOutlineRegular, Input, SegmentedTabs, Tag, type SegmentedTab,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   AGENTS_ANYWHERE_ORIGIN, ANYWHERE_ACCOUNT_ROUTES, TOKENS_ANYWHERE_CN_ORIGIN, TOKENS_ANYWHERE_ORIGIN,
-  anywhereProviderFamily, compareFamilies,
+  anywhereProviderFamily, compareFamilies, tokensAnywhereOverride,
   type AnywhereAccountSnapshot, type AnywhereEdition, type AnywhereModelFamily, type AnywhereProblem, type AnywhereSite,
 } from '../account.ts'
 import { ToggleRow } from './controls.tsx'
@@ -30,7 +30,7 @@ const POLL_IDLE_MS = 15_000
 const FOREGROUND_THROTTLE_MS = 2_000
 
 /** Which control an action belongs to; only that control shows it is busy. */
-type Control = 'sign-in' | 'sign-in-cn' | 'sign-in-global' | 'cancel' | 'sign-out'
+type Control = 'sign-in' | 'sign-in-cn' | 'sign-in-global' | 'sign-in-custom' | 'cancel' | 'sign-out'
 
 const PENDING_PHASES: readonly string[] = ['waiting-browser', 'exchanging', 'configuring']
 
@@ -107,6 +107,9 @@ function SignedOut({ state, t, language, busy, run, signIn, notice }: {
   signIn: (control: Control, body?: object) => Promise<void>
   notice: AnywhereProblem | undefined
 }) {
+  const [customOpen, setCustomOpen] = useState(false)
+  const [customUrl, setCustomUrl] = useState('')
+  const [customError, setCustomError] = useState<string>()
   const attempt = state.attempt
   const pending = attempt !== undefined && PENDING_PHASES.includes(attempt.phase)
   const waiting = attempt?.phase === 'waiting-browser'
@@ -114,7 +117,8 @@ function SignedOut({ state, t, language, busy, run, signIn, notice }: {
   const failure = attempt !== undefined && attempt.error !== undefined && attempt.error.code !== 'cancelled' && !pending ? attempt.error : notice
   const signingInEdition = state.editions !== undefined ? originEdition(state.origin) : undefined
   const zh = language.startsWith('zh')
-  const tokensHref = `${state.editions !== undefined ? TOKENS_ANYWHERE_CN_ORIGIN : state.origin}/`
+  const multiEdition = state.editions !== undefined && state.editions.length > 0
+  const tokensHref = `${multiEdition ? TOKENS_ANYWHERE_ORIGIN : state.origin}/`
   const tokensLink = <ExternalLink className="dshAnywhereInlineLink" href={tokensHref}>Tokens Anywhere</ExternalLink>
   const agentsLink = <ExternalLink className="dshAnywhereInlineLink" href={AGENTS_ANYWHERE_ORIGIN}>Agents Anywhere</ExternalLink>
   const title = !pending ? (zh ? <>登录 {tokensLink}</> : <>Sign in to {tokensLink}</>)
@@ -131,7 +135,21 @@ function SignedOut({ state, t, language, busy, run, signIn, notice }: {
             ? t('请在浏览器中完成国际站登录', 'Finish signing in to the international site in your browser')
             : t('请在浏览器中完成登录', 'Finish signing in in your browser')
       : attempt.phase === 'exchanging' ? t('正在验证账号…', 'Checking your account…') : t('正在配置模型…', 'Setting up models…')
-  const opening = busy.has('sign-in') || busy.has('sign-in-cn') || busy.has('sign-in-global')
+  const opening = busy.has('sign-in') || busy.has('sign-in-cn') || busy.has('sign-in-global') || busy.has('sign-in-custom')
+  const submitCustom = (): void => {
+    const normalized = tokensAnywhereOverride(customUrl)
+    if (normalized === undefined) {
+      setCustomError(t('请输入有效的 HTTPS 地址（或本机 localhost / 127.0.0.1 HTTP 地址）。', 'Enter a valid HTTPS URL (or a local localhost / 127.0.0.1 HTTP URL).'))
+      return
+    }
+    setCustomError(undefined)
+    void signIn('sign-in-custom', { customOrigin: normalized })
+  }
+  const onCustomKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === 'Enter') { event.preventDefault(); submitCustom() }
+    if (event.key === 'Escape') { event.preventDefault(); setCustomOpen(false); setCustomError(undefined) }
+  }
   return (
     <>
       <div className="dshAnywhereCard dshAnywhereSignedOut">
@@ -145,13 +163,13 @@ function SignedOut({ state, t, language, busy, run, signIn, notice }: {
             : <>Sign in with your {agentsLink} account to use these models right away, with no API key to enter.</>}</div>
         {failure !== undefined && <div className="dshAnywhereError" role="alert">{problemText(failure, t)}</div>}
         <div className="dshAnywhereActions">
-          {!pending && (state.editions !== undefined && state.editions.length > 0 ? (
-            state.editions.map((edition) => {
+          {!pending && (multiEdition ? (
+            state.editions!.map((edition) => {
               const control: Control = edition === 'cn' ? 'sign-in-cn' : 'sign-in-global'
-              const label = edition === 'cn' ? t('登录国内站', 'Sign in (China)') : t('登录国际站', 'Sign in (International)')
+              const label = edition === 'global' ? t('登录国际站', 'Sign in (International)') : t('登录中国站', 'Sign in (China)')
               return (
-                <Button key={edition} variant="primary" className="dshAnywhereSignIn" disabled={opening}
-                  onClick={() => { void signIn(control, { edition }) }}>
+                <Button key={edition} variant={edition === 'global' ? 'primary' : 'outline'} className="dshAnywhereSignIn" disabled={opening}
+                  onClick={() => { setCustomError(undefined); void signIn(control, { edition }) }}>
                   {busy.has(control) ? t('正在打开…', 'Opening…') : label}
                 </Button>
               )
@@ -172,6 +190,31 @@ function SignedOut({ state, t, language, busy, run, signIn, notice }: {
             </Button>
           )}
         </div>
+        {!pending && multiEdition && (
+          <>
+            <div className="dshAnywhereSiteNotice">
+              {t('中国站仅支持中国模型，面向中国大陆地区提供服务', 'The China site only supports China models and serves mainland China.')}
+            </div>
+            <div className="dshAnywhereCustomSection">
+              <button type="button" className="dshAnywhereCustomToggle" aria-expanded={customOpen} disabled={opening}
+                onClick={() => { setCustomOpen(open => !open); setCustomError(undefined) }}>
+                {t('使用自定义地址', 'Use custom URL')}
+              </button>
+              {customOpen && (
+                <div className="dshAnywhereCustomForm">
+                  <Input type="url" value={customUrl} disabled={opening} placeholder="https://tokens.example.com"
+                    aria-label={t('自定义 Tokens Anywhere 地址', 'Custom Tokens Anywhere URL')}
+                    onChange={(event) => { setCustomUrl(event.target.value); if (customError !== undefined) setCustomError(undefined) }}
+                    onKeyDown={onCustomKeyDown} />
+                  <Button variant="primary" size="sm" disabled={opening || customUrl.trim() === ''} onClick={submitCustom}>
+                    {busy.has('sign-in-custom') ? t('正在打开…', 'Opening…') : t('连接', 'Connect')}
+                  </Button>
+                </div>
+              )}
+              {customError !== undefined && <div className="dshAnywhereError dshAnywhereCustomError" role="alert">{customError}</div>}
+            </div>
+          </>
+        )}
       </div>
       <div className="dshAnywhereBalanceCard">
         {introRows(state.site, state.editions, t).map(([label, text], index) => (
@@ -610,6 +653,10 @@ export function AnywhereAccountSettings({ language, modelSettings, placement, wa
   }, [run])
 
   const signedInEdition = state?.account !== undefined ? originEdition(state.origin) : undefined
+  const signedInCustomHost = (() => {
+    if (state?.account === undefined || signedInEdition !== undefined) return undefined
+    try { return new URL(state.origin).host } catch { return undefined }
+  })()
 
   return (
     <div className="dshAnywherePage" data-tokens-anywhere="" data-frame={frame}>
@@ -620,6 +667,7 @@ export function AnywhereAccountSettings({ language, modelSettings, placement, wa
           {frame === 'page' ? <h1>Tokens Anywhere</h1> : <h2>Tokens Anywhere</h2>}
           <Tag className="dshAnywhereStatusTag" tone="info">Beta</Tag>
           {signedInEdition !== undefined && <Tag className="dshAnywhereStatusTag" tone="neutral">{editionLabel(signedInEdition, t)}</Tag>}
+          {signedInCustomHost !== undefined && <Tag className="dshAnywhereStatusTag" tone="neutral">{signedInCustomHost}</Tag>}
         </header>
       )}
       <div className="dshAnywhereSection">
