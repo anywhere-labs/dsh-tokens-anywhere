@@ -191,7 +191,12 @@ const CSS = `
 .dshAnywhereAmount { font-size: 18px; font-weight: 510; line-height: 28px; }
 
 /* The official Plugins page's tab list, a step of 24px below the cards like the title above them. */
-.dshAnywhereTabs { width: fit-content; min-width: 240px; margin-top: 8px; }
+.dshAnywhereTabsRow {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 12px; margin-top: 8px;
+}
+.dshAnywhereTabs { flex: 0 0 auto; width: fit-content; min-width: 180px; }
+.dshAnywhereTabsRow [role="tab"] { white-space: nowrap; }
 .dshAnywherePanel { display: flex; flex-direction: column; gap: 12px; }
 .dshAnywherePanelHead { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .dshAnywhereRows { display: flex; flex-direction: column; }
@@ -210,11 +215,26 @@ const CSS = `
 .dshAnywhereIconButton:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .dshAnywherePanelHead .dshAnywhereActions { flex: none; }
 
-.dshAnywhereFilters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.dshAnywhereFiltersEnd { margin-left: auto; }
-/* Beside the range tabs the model dropdown takes their outer box: 42px tall on the same fill, with the track's corners. */
-.dshAnywhereFilters .dshAnywhereSelect { max-width: 220px; height: 42px; border-radius: var(--dsw-radius-lg); }
+.dshAnywhereFilters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dshAnywhereRangeTabs { flex: 0 0 auto; width: fit-content; }
+/* Beside the range tabs the model dropdown and refresh button take their outer box: 42px tall on the same fill, with the track's corners. */
+.dshAnywhereFilters .dshAnywhereSelect { max-width: 200px; height: 42px; border-radius: var(--dsw-radius-lg); }
 .dshAnywhereFilters .dshAnywhereSelect > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dshAnywhereFilterButton {
+  box-sizing: border-box; display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 6px;
+  height: 42px; padding: 0 14px; border: none; border-radius: var(--dsw-radius-lg);
+  background-color: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-primary);
+  font: inherit; font-size: 14px; line-height: 22px; white-space: nowrap; cursor: pointer;
+}
+.dshAnywhereFilterButton svg { flex: none; }
+.dshAnywhereFilterButton:hover:not(:disabled) { background-color: var(--dsw-alias-interactive-bg-hover); }
+.dshAnywhereFilterButton:active:not(:disabled) { background-color: var(--dsw-alias-interactive-bg-active); }
+.dshAnywhereFilterButton:focus-visible, .dshAnywhereSelect:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+.dshAnywhereFilterButton:disabled { cursor: default; opacity: .45; }
+.dshAnywhereFilterButton[data-spinning] svg { animation: dshAnywhereSpin .9s linear infinite; }
 .dshAnywhereInlineProblem { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--dsw-alias-label-secondary); }
 .dshAnywhereBoard { display: flex; flex-direction: column; gap: 12px; transition: opacity .15s; }
 .dshAnywhereBoard[data-loading] { opacity: .5; }

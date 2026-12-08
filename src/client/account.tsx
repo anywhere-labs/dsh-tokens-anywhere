@@ -2,8 +2,8 @@
  * Anywhere account page in the official Settings dialog, driving the Host routes of ../account.ts; the main column and
  * the Conversation Views can show it too (./entries.tsx), the main column in the frame of the official entry pages. One
  * card in the official account page's style holds the identity over the balance; below it the official segmented tabs
- * lead to what only this account has: its models, its usage, its settings on this computer, and how the page shows:
- * where besides Settings, and in which currency.
+ * lead to what only this account has: its usage first, its models, and its settings on this computer (including where
+ * the page shows besides Settings, and in which currency).
  */
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import {
@@ -21,7 +21,7 @@ import {
   callHost, formatMoney, modelsUpdateText, moneyFormat, problemText, type AnywherePlacement, type Copy, type RouteReply,
   type WatchRoutes,
 } from './shared.ts'
-import { AnywhereUsageBoard } from './usage.tsx'
+import { AnywhereUsageBoard, AnywhereUsageFilters, useAnywhereUsage } from './usage.tsx'
 
 /** A sign-in and a first balance arrive soon; otherwise the page only has the balance to keep fresh. */
 const POLL_WAITING_MS = 1500
@@ -231,7 +231,7 @@ function SignedOut({ state, t, language, busy, run, signIn, notice }: {
   )
 }
 
-type AccountTab = 'models' | 'usage' | 'local' | 'placement'
+type AccountTab = 'usage' | 'models' | 'local'
 
 type PlacementKey = 'sidebar' | 'conversation'
 
@@ -245,7 +245,13 @@ function PlacementRows({ placement, t }: { placement: AnywherePlacement; t: Copy
     const timer = setInterval(() => { void placement.load().catch(() => {}) }, POLL_WAITING_MS)
     return () => { clearInterval(timer) }
   }, [placement, view])
-  if (view === undefined) return <p className="dshAnywhereSecondary" role="status">{t('正在读取…', 'Loading…')}</p>
+  if (view === undefined) {
+    return (
+      <div className="dshAnywhereToggleRow" role="status">
+        <span className="dshAnywhereSecondary">{t('正在读取…', 'Loading…')}</span>
+      </div>
+    )
+  }
   const set = async (key: PlacementKey, value: boolean): Promise<void> => {
     setPending(current => new Map(current).set(key, value))
     try {
@@ -331,9 +337,7 @@ function SignedIn({
   foregroundTick: number
 }) {
   const navId = useId()
-  const [selected, setSelected] = useState<AccountTab>('models')
-  // A part mounts when first shown and stays, so going elsewhere keeps its drafts and filters.
-  const [visited, setVisited] = useState<ReadonlySet<AccountTab>>(new Set(['models']))
+  const [selected, setSelected] = useState<AccountTab>('usage')
   const [confirmSignOut, setConfirmSignOut] = useState(false)
   const account = state.account!
   const attempt = state.attempt
@@ -348,15 +352,16 @@ function SignedIn({
   const dollars = state.money?.currency !== 'CNY'
   const part = (value: AccountTab, label: string): SegmentedTab<AccountTab> =>
     ({ value, label, id: `${navId}-${value}`, panelId: `${navId}-${value}-panel` })
-  const parts: [SegmentedTab<AccountTab>, ...SegmentedTab<AccountTab>[]] = [
-    part('models', t('模型', 'Models')),
-    // The usage comes through the session, which may have ended while the models keep working.
-    ...(account.sessionEnded === true ? [] : [part('usage', t('用量', 'Usage'))]),
-    part('local', t('设置', 'Settings')),
-    // Only where the page is given the placement to change.
-    ...(placement === undefined ? [] : [part('placement', t('显示', 'Display'))]),
-  ]
-  const tab: AccountTab = parts.some(item => item.value === selected) ? selected : 'models'
+  // Usage comes first while the session is active; if the session has ended, models stay available without usage.
+  const parts: [SegmentedTab<AccountTab>, ...SegmentedTab<AccountTab>[]] = account.sessionEnded === true
+    ? [part('models', t('模型', 'Models')), part('local', t('设置', 'Settings'))]
+    : [part('usage', t('用量', 'Usage')), part('models', t('模型', 'Models')), part('local', t('设置', 'Settings'))]
+  const tab: AccountTab = parts.some(item => item.value === selected) ? selected : parts[0].value
+  const usageState = useAnywhereUsage({
+    enabled: account.sessionEnded !== true,
+    active: tab === 'usage',
+    foregroundTick,
+  })
   return (
     <>
       {/* One card for the account: who is signed in, then the balance, or why it cannot be read now. */}
@@ -431,30 +436,35 @@ function SignedIn({
         </div>
       )}
 
-      {/* The account's parts side by side, in the tabs of the official Plugins page. */}
-      <SegmentedTabs
-        className="dshAnywhereTabs"
-        label={t('账户内容', 'Account sections')}
-        value={tab}
-        items={parts}
-        onChange={(next) => {
-          if (next === 'models' && tab !== 'models') onEnterModels()
-          setSelected(next)
-          setVisited(current => new Set(current).add(next))
-        }}
-      />
+      {/* The account's parts side by side, in the tabs of the official Plugins page, with Usage's filters on the right. */}
+      <div className="dshAnywhereTabsRow">
+        <SegmentedTabs
+          className="dshAnywhereTabs"
+          label={t('账户内容', 'Account sections')}
+          value={tab}
+          items={parts}
+          onChange={(next) => {
+            if (next === 'models' && tab !== 'models') onEnterModels()
+            setSelected(next)
+          }}
+        />
+        {account.sessionEnded !== true && tab === 'usage' && (
+          <AnywhereUsageFilters state={usageState} t={t} models={state.models} />
+        )}
+      </div>
+      {account.sessionEnded !== true && (
+        <div role="tabpanel" id={`${navId}-usage-panel`} aria-labelledby={`${navId}-usage`} hidden={tab !== 'usage'}>
+          <AnywhereUsageBoard state={usageState} t={t} language={language} models={state.models} money={state.money} />
+        </div>
+      )}
       <div role="tabpanel" id={`${navId}-models-panel`} aria-labelledby={`${navId}-models`} hidden={tab !== 'models'}>
         <AnywhereModelsPanel state={state} t={t} act={act} gemini={gemini} modelSettings={modelSettings}
           refreshing={refreshingModels} onRefresh={onRefreshModels} />
       </div>
-      {account.sessionEnded !== true && visited.has('usage') && (
-        <div role="tabpanel" id={`${navId}-usage-panel`} aria-labelledby={`${navId}-usage`} hidden={tab !== 'usage'}>
-          <AnywhereUsageBoard t={t} language={language} models={state.models} money={state.money}
-            active={tab === 'usage'} foregroundTick={foregroundTick} />
-        </div>
-      )}
       <div role="tabpanel" id={`${navId}-local-panel`} aria-labelledby={`${navId}-local`} hidden={tab !== 'local'}>
         <div className="dshAnywhereRows">
+          {placement !== undefined && <PlacementRows placement={placement} t={t} />}
+          {dollars && <LocalCurrencyRow state={state} t={t} act={act} />}
           <AnywhereKeyRows state={state} t={t} act={act} />
           <AnywhereLocalFileRows state={state} t={t} act={act} />
           {account.memoryOnly === true && (
@@ -481,14 +491,6 @@ function SignedIn({
           )}
         </div>
       </div>
-      {placement !== undefined && (
-        <div role="tabpanel" id={`${navId}-placement-panel`} aria-labelledby={`${navId}-placement`} hidden={tab !== 'placement'}>
-          <div className="dshAnywhereRows">
-            <PlacementRows placement={placement} t={t} />
-            {dollars && <LocalCurrencyRow state={state} t={t} act={act} />}
-          </div>
-        </div>
-      )}
     </>
   )
 }
