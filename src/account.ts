@@ -77,14 +77,19 @@ export const AGENTS_ANYWHERE_ORIGIN = 'https://www.agents-anywhere.com'
 /** The two Tokens Anywhere editions offered before sign-in when no development override fixes a single origin. */
 export type AnywhereEdition = 'cn' | 'global'
 
-/** Production origin of each edition, in sign-in button order. */
+/** Production origin of each edition, in sign-in button order (international highlighted first). */
 export const TOKENS_ANYWHERE_ORIGINS: Readonly<Record<AnywhereEdition, string>> = {
-  cn: TOKENS_ANYWHERE_CN_ORIGIN,
   global: TOKENS_ANYWHERE_ORIGIN,
+  cn: TOKENS_ANYWHERE_CN_ORIGIN,
 }
 
 /** Editions offered at sign-in when no development override is set. */
-export const ANYWHERE_EDITIONS: readonly AnywhereEdition[] = ['cn', 'global']
+export const ANYWHERE_EDITIONS: readonly AnywhereEdition[] = ['global', 'cn']
+
+/** Whether an origin is one of the two official production Tokens Anywhere sites. */
+export function isProductionTokensOrigin(origin: string): boolean {
+  return origin === TOKENS_ANYWHERE_ORIGIN || origin === TOKENS_ANYWHERE_CN_ORIGIN
+}
 
 /**
  * Development override of Tokens Anywhere's origin, read by the Host at startup, such as a local web dev server

@@ -14,7 +14,7 @@ import { credentialKey, credentialRef, type CredentialProvider } from '@deepseek
 import type { SettingsForms } from '@deepseek-ai/dsh-settings'
 import {
   ANYWHERE_ACCOUNT_ROUTES, ANYWHERE_API_KEY_REF, ANYWHERE_EDITIONS, TOKENS_ANYWHERE_ORIGIN, TOKENS_ANYWHERE_ORIGINS,
-  TOKENS_ANYWHERE_URL_VARIABLE, beijingDates, tokensAnywhereOverride,
+  TOKENS_ANYWHERE_URL_VARIABLE, beijingDates, isProductionTokensOrigin, tokensAnywhereOverride,
   type AnywhereAccountSnapshot, type AnywhereCurrency, type AnywhereEdition, type AnywhereMoneyDisplay, type AnywhereProblem,
   type AnywhereSignInPhase, type AnywhereSite, type AnywhereUsageRows,
 } from '../account.ts'
@@ -87,7 +87,9 @@ function tokenStorage(refreshToken: string, sealed: string | undefined): Pick<Ac
 
 interface Attempt {
   readonly id: string
-  readonly origin: string
+  origin: string
+  /** Production two-site sign-ins may finish on either official Tokens Anywhere site after a cross-site switch. */
+  readonly allowCrossSiteIss: boolean
   phase: AnywhereSignInPhase
   authorizeUrl?: string
   openedInWindow?: boolean
@@ -118,10 +120,10 @@ export class LoopbackCallback {
   private used = false
 
   /**
-   * @param done - where the browser goes afterwards.
-   * @param received - settles the attempt with what came back; the browser's answer waits for it.
+   * @param done - default URL where the browser goes afterwards.
+   * @param received - settles the attempt with what came back; may return a final done URL when sign-in finishes on the paired production site.
    */
-  constructor(private readonly done: string, private readonly received: (result: CallbackResult) => Promise<void>) {}
+  constructor(private readonly done: string, private readonly received: (result: CallbackResult) => Promise<string | void>) {}
 
   get redirectUri(): string {
     return `http://127.0.0.1:${this.port}/oauth/callback`
@@ -165,12 +167,15 @@ export class LoopbackCallback {
     const code = url.searchParams.get('code')
     const iss = url.searchParams.get('iss')
     const result: CallbackResult = code !== null && code !== '' ? { code, iss } : { error: url.searchParams.get('error') ?? 'invalid_request', iss }
-    void this.received(result).catch(() => {}).finally(() => { this.leave(res) })
+    void this.received(result).then(
+      (doneOverride) => { this.leave(res, typeof doneOverride === 'string' && doneOverride !== '' ? doneOverride : this.done) },
+      () => { this.leave(res, this.done) },
+    )
   }
 
-  private leave(res: ServerResponse): void {
+  private leave(res: ServerResponse, location = this.done): void {
     if (!res.writableEnded) {
-      res.writeHead(302, { location: this.done })
+      res.writeHead(302, { location })
       res.end()
     }
     this.close()
@@ -390,21 +395,27 @@ export class AnywhereAccount {
   }
 
   /** Start a sign-in, or return the one waiting for the browser for the same origin. */
-  begin(edition?: AnywhereEdition): Promise<{ id: string; authorizeUrl: string; opened: boolean }> {
-    return this.serial(() => this.startAttempt(edition))
+  begin(edition?: AnywhereEdition, customOrigin?: string): Promise<{ id: string; authorizeUrl: string; opened: boolean }> {
+    return this.serial(() => this.startAttempt(edition, customOrigin))
   }
 
-  private async resolveSignInOrigin(edition?: AnywhereEdition): Promise<string> {
-    if (this.singleOrigin) return this.origin
-    if (edition === 'cn' || edition === 'global') return TOKENS_ANYWHERE_ORIGINS[edition]
+  private async resolveSignInOrigin(edition?: AnywhereEdition, customOrigin?: string): Promise<{ origin: string; allowCrossSiteIss: boolean }> {
+    if (this.singleOrigin) return { origin: this.origin, allowCrossSiteIss: false }
+    if (customOrigin !== undefined && customOrigin.trim() !== '') {
+      const normalized = tokensAnywhereOverride(customOrigin)
+      if (normalized === undefined) throw new AnywhereError('rejected', 'invalid origin')
+      return { origin: normalized, allowCrossSiteIss: false }
+    }
+    if (edition === 'cn' || edition === 'global') return { origin: TOKENS_ANYWHERE_ORIGINS[edition], allowCrossSiteIss: true }
     const existing = await this.account()
-    return existing?.origin ?? this.origin
+    if (existing !== undefined) return { origin: existing.origin, allowCrossSiteIss: false }
+    return { origin: this.origin, allowCrossSiteIss: isProductionTokensOrigin(this.origin) }
   }
 
-  private async startAttempt(edition?: AnywhereEdition): Promise<{ id: string; authorizeUrl: string; opened: boolean }> {
-    const origin = await this.resolveSignInOrigin(edition)
+  private async startAttempt(edition?: AnywhereEdition, customOrigin?: string): Promise<{ id: string; authorizeUrl: string; opened: boolean }> {
+    const { origin, allowCrossSiteIss } = await this.resolveSignInOrigin(edition, customOrigin)
     const current = this.attempt
-    if (current?.phase === 'waiting-browser' && current.origin === origin && current.authorizeUrl !== undefined && current.callback !== undefined) {
+    if (current?.phase === 'waiting-browser' && current.origin === origin && current.allowCrossSiteIss === allowCrossSiteIss && current.authorizeUrl !== undefined && current.callback !== undefined) {
       // Asking again for the same site opens the sign-in page again, as the official sign-in does.
       const opened = this.shell.openLogin(current.authorizeUrl, current.callback.redirectUri) === true
       current.openedInWindow = opened && this.shell.opensLoginInWindow
@@ -412,9 +423,9 @@ export class AnywhereAccount {
     }
     if (current !== undefined && (current.phase === 'exchanging' || current.phase === 'configuring')) throw new AnywhereError('busy')
     this.endAttempt('cancelled')
-    const attempt: Attempt = { id: randomUUID(), origin, phase: 'waiting-browser', controller: new AbortController() }
+    const attempt: Attempt = { id: randomUUID(), origin, allowCrossSiteIss, phase: 'waiting-browser', controller: new AbortController() }
     const callback: LoopbackCallback = new LoopbackCallback(`${origin}/oauth/done/`,
-      (result): Promise<void> => this.serial(() => this.complete(attempt, callback, result)))
+      (result): Promise<string | void> => this.serial(() => this.complete(attempt, callback, result)))
     await callback.listen()
     attempt.callback = callback
     attempt.authorizeUrl = tokensAuthorizeUrl(origin, { redirectUri: callback.redirectUri, state: callback.state, challenge: callback.challenge })
@@ -466,14 +477,19 @@ export class AnywhereAccount {
   }
 
   /** Redeem the code, get the grant's key and set the gateway up. */
-  private async complete(attempt: Attempt, callback: LoopbackCallback, result: CallbackResult): Promise<void> {
+  private async complete(attempt: Attempt, callback: LoopbackCallback, result: CallbackResult): Promise<string | void> {
     if (this.attempt !== attempt || attempt.phase !== 'waiting-browser' || this.lifetime.signal.aborted) return
-    const { origin } = attempt
-    // RFC 9207: the response must come from the Tokens Anywhere this attempt asked.
-    if (result.iss !== null && result.iss !== origin) { this.finish(attempt, 'failed', { code: 'rejected', detail: 'iss' }); return }
+    // RFC 9207: verify the issuer matches the requested origin, or the paired official production site after a cross-site switch.
+    const issAllowed = result.iss === null
+      || result.iss === attempt.origin
+      || (attempt.allowCrossSiteIss && isProductionTokensOrigin(result.iss))
+    if (!issAllowed) { this.finish(attempt, 'failed', { code: 'rejected', detail: 'iss' }); return }
+    const origin = result.iss ?? attempt.origin
+    attempt.origin = origin
+    const doneUrl = `${origin}/oauth/done/`
     if ('error' in result) {
       this.finish(attempt, result.error === 'access_denied' ? 'cancelled' : 'failed', { code: result.error === 'access_denied' ? 'denied' : 'rejected', detail: result.error })
-      return
+      return doneUrl
     }
     const signal = attempt.controller.signal
     let tokens: { refreshToken: string } | undefined
@@ -515,12 +531,14 @@ export class AnywhereAccount {
       this.finish(attempt, 'succeeded')
       this.schedule()
       void this.refreshBalance(record)
+      return doneUrl
     } catch (error) {
       if (!(error instanceof AnywhereError)) console.error('[tokens-anywhere] Anywhere sign-in failed', error)
       // Nothing is left half signed in: a grant this attempt made goes, with its key, and so do routes nobody holds a key for.
       if (tokens !== undefined && !stored) void revokeTokens(origin, tokens.refreshToken, AbortSignal.timeout(10_000))
       if (!stored && (await this.account()) === undefined) await this.models.clear().catch(() => {})
       this.finish(attempt, 'failed', signal.aborted ? { code: 'cancelled' } : anywhereProblem(error))
+      return doneUrl
     }
   }
 
@@ -979,7 +997,10 @@ export function installAnywhereAccount(ctx: Context, settings: AnywhereSettings)
     }
     const routes: [string, 'GET' | 'POST', (body: Record<string, unknown>, query: URLSearchParams) => Promise<unknown>][] = [
       [ANYWHERE_ACCOUNT_ROUTES.state, 'GET', (_body, query) => current.onStateRequest(query)],
-      [ANYWHERE_ACCOUNT_ROUTES.signIn, 'POST', body => current.begin(body.edition === 'cn' || body.edition === 'global' ? body.edition : undefined)],
+      [ANYWHERE_ACCOUNT_ROUTES.signIn, 'POST', body => current.begin(
+        body.edition === 'cn' || body.edition === 'global' ? body.edition : undefined,
+        typeof body.customOrigin === 'string' ? body.customOrigin : undefined,
+      )],
       [ANYWHERE_ACCOUNT_ROUTES.cancel, 'POST', async (body) => { current.cancel(String(body.id ?? '')) }],
       [ANYWHERE_ACCOUNT_ROUTES.signOut, 'POST', () => current.signOut()],
       [ANYWHERE_ACCOUNT_ROUTES.refresh, 'POST', () => current.refresh()],

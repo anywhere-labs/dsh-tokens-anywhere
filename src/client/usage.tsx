@@ -1,11 +1,11 @@
 /**
- * The Anywhere account's usage board: spend, requests and tokens from Tokens Anywhere, per Beijing day as it bills. One
- * filter row scopes everything below it; a reload holds the last render at reduced opacity, and choosing a model only
- * sums up what was read, like the console's report. The daily chart stacks each day's spend by model in the console's
- * series colors, the five costliest models of the range in their own color and the rest as Other, named in a legend
- * beneath it; a table view carries the daily values without hovering.
+ * The Anywhere account's usage board: spend, requests and tokens from Tokens Anywhere, per Beijing day as it bills. Its
+ * filters and refresh action sit beside the section tabs on the same row and scope everything below; a reload holds the
+ * last render at reduced opacity, and choosing a model only sums up what was read, like the console's report. The daily
+ * chart stacks each day's spend by model in the console's series colors, the five costliest models of the range in their
+ * own color and the rest as Other, named in a legend beneath it; a table view carries the daily values without hovering.
  */
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Button, IconRefreshOutlineRegular, SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   ANYWHERE_ACCOUNT_ROUTES, formatMoneyUnits, moneyUnits, summarizeAnywhereUsage,
@@ -255,31 +255,49 @@ function Stat({ label, value, detail }: { label: string; value: ReactNode; detai
   )
 }
 
-export function AnywhereUsageBoard({ t, language, models, money: display, active = true, foregroundTick = 0 }: {
-  t: Copy
-  language: string
-  /** Named in the per-model table where the catalog knows them. */
-  models: readonly AnywhereModelView[] | undefined
-  /** How the account shows money; dollars until the Host knows the site's currency. */
-  money: AnywhereMoneyDisplay | undefined
+function modelDisplayName(id: string, models: readonly AnywhereModelView[] | undefined, t: Copy): string {
+  return id === '' ? t('未知模型', 'Unknown model') : models?.find(item => item.id === id)?.name ?? id
+}
+
+export interface AnywhereUsageState {
+  readonly boardId: string
+  readonly days: AnywhereUsageRange
+  readonly setDays: (days: AnywhereUsageRange) => void
+  readonly model: string
+  readonly setModel: (model: string) => void
+  readonly loading: boolean
+  readonly problem: AnywhereProblem | undefined
+  readonly usage: AnywhereUsage | undefined
+  readonly used: readonly string[]
+  readonly choices: readonly string[]
+  readonly refresh: () => void
+}
+
+/** Read and filter usage rows so the top tabs row and the usage panel share one state. */
+export function useAnywhereUsage({ enabled = true, active = true, foregroundTick = 0 }: {
+  /** Whether the session can read usage; false skips fetching while keeping the hook order stable. */
+  enabled?: boolean
   /** Whether the Usage tab is currently visible; returning after `USAGE_STALE_MS` triggers a silent refresh. */
   active?: boolean
   /** Incremented whenever the window returns to the foreground. */
   foregroundTick?: number
-}) {
-  const money = moneyFormat(display, language)
-  const id = useId()
+}): AnywhereUsageState {
+  const boardId = useId()
   const [days, setDays] = useState<AnywhereUsageRange>(30)
   const [model, setModel] = useState(ALL_MODELS)
   const [read, setRead] = useState<AnywhereUsageRows>()
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(enabled)
   const [problem, setProblem] = useState<AnywhereProblem>()
-  const [view, setView] = useState<'chart' | 'table'>('chart')
   const [attempt, setAttempt] = useState(0)
   const lastLoadedAt = useRef(0)
   const inFlight = useRef(false)
 
   useEffect(() => {
+    if (!enabled) {
+      inFlight.current = false
+      setLoading(false)
+      return
+    }
     let current = true
     inFlight.current = true
     setLoading(true)
@@ -301,19 +319,81 @@ export function AnywhereUsageBoard({ t, language, models, money: display, active
       }
     })
     return () => { current = false }
-  }, [days, attempt])
+  }, [enabled, days, attempt])
 
   useEffect(() => {
-    if (!active || inFlight.current || lastLoadedAt.current === 0) return
+    if (!enabled || !active || inFlight.current || lastLoadedAt.current === 0) return
     if (Date.now() - lastLoadedAt.current >= USAGE_STALE_MS) setAttempt(value => value + 1)
-  }, [active, foregroundTick])
+  }, [enabled, active, foregroundTick])
 
   const all = useMemo(() => read === undefined ? undefined : summarizeAnywhereUsage(read), [read])
   const usage = useMemo(() => read === undefined || model === ALL_MODELS ? all : summarizeAnywhereUsage(read, model), [all, model, read])
-  const name = (id: string): string => id === '' ? t('未知模型', 'Unknown model') : models?.find(item => item.id === id)?.name ?? id
-  const used = all?.models.map(row => row.model) ?? []
+  const used = useMemo(() => all?.models.map(row => row.model) ?? [], [all])
   // A chosen model stays on offer in a range without its use, so the filter keeps saying what the numbers show.
-  const choices = model === ALL_MODELS || used.includes(model) ? used : [...used, model]
+  const choices = useMemo(() => model === ALL_MODELS || used.includes(model) ? used : [...used, model], [model, used])
+  const refresh = useCallback((): void => { setAttempt(value => value + 1) }, [])
+
+  return { boardId, days, setDays, model, setModel, loading, problem, usage, used, choices, refresh }
+}
+
+/** Date range, model filter, and refresh button, aligned on the right of the section tabs row. */
+export function AnywhereUsageFilters({ state, t, models }: {
+  state: AnywhereUsageState
+  t: Copy
+  /** Named in the model filter where the catalog knows them. */
+  models: readonly AnywhereModelView[] | undefined
+}) {
+  return (
+    <div className="dshAnywhereFilters">
+      {/* The range takes the page's own section tabs, so both groups read as one control family. */}
+      <SegmentedTabs
+        className="dshAnywhereRangeTabs"
+        label={t('时间范围', 'Date range')}
+        value={String(state.days) as '7' | '30'}
+        items={[
+          { value: '7', label: t('近 7 天', 'Last 7 days'), id: `${state.boardId}-range-7`, panelId: `${state.boardId}-board` },
+          { value: '30', label: t('近 30 天', 'Last 30 days'), id: `${state.boardId}-range-30`, panelId: `${state.boardId}-board` },
+        ]}
+        onChange={(next) => { state.setDays(next === '7' ? 7 : 30) }}
+      />
+      <Select
+        value={state.model}
+        disabled={state.choices.length === 0}
+        ariaLabel={t('按模型筛选', 'Filter by model')}
+        options={[
+          { value: ALL_MODELS, label: t('全部模型', 'All models') },
+          ...state.choices.map(choice => ({ value: choice, label: modelDisplayName(choice, models, t) })),
+        ]}
+        onChange={state.setModel}
+      />
+      <button
+        type="button"
+        className="dshAnywhereFilterButton"
+        disabled={state.loading}
+        data-spinning={state.loading ? '' : undefined}
+        aria-label={state.loading ? t('正在刷新用量…', 'Refreshing usage…') : t('刷新用量', 'Refresh usage')}
+        onClick={state.refresh}
+      >
+        <IconRefreshOutlineRegular size={16} />
+        <span>{t('刷新', 'Refresh')}</span>
+      </button>
+    </div>
+  )
+}
+
+export function AnywhereUsageBoard({ state, t, language, models, money: display }: {
+  state: AnywhereUsageState
+  t: Copy
+  language: string
+  /** Named in the per-model table where the catalog knows them. */
+  models: readonly AnywhereModelView[] | undefined
+  /** How the account shows money; dollars until the Host knows the site's currency. */
+  money: AnywhereMoneyDisplay | undefined
+}) {
+  const money = moneyFormat(display, language)
+  const [view, setView] = useState<'chart' | 'table'>('chart')
+  const { boardId, model, loading, problem, usage, used, refresh } = state
+  const name = (id: string): string => modelDisplayName(id, models, t)
   // Colors are given on every model's usage in the range, so a filter never repaints the models that stay.
   const colored: Series[] = used.slice(0, MAX_SERIES).map((key, index) => ({ key, label: name(key), color: `var(--dsh-anywhere-series-${index + 1})` }))
   const other: Series = { key: OTHER, label: t('其他', 'Other'), color: 'var(--dsh-anywhere-series-other)' }
@@ -330,31 +410,15 @@ export function AnywhereUsageBoard({ t, language, models, money: display, active
   const totals = usage?.totals
   return (
     <div className="dshAnywherePanel">
-      <div className="dshAnywhereFilters">
-        {/* The range takes the page's own section tabs, so both rows read as one control family. */}
-        <SegmentedTabs label={t('时间范围', 'Date range')} value={String(days) as '7' | '30'}
-          items={[
-            { value: '7', label: t('近 7 天', 'Last 7 days'), id: `${id}-range-7`, panelId: `${id}-board` },
-            { value: '30', label: t('近 30 天', 'Last 30 days'), id: `${id}-range-30`, panelId: `${id}-board` },
-          ]}
-          onChange={(next) => { setDays(next === '7' ? 7 : 30) }} />
-        <Select value={model} disabled={choices.length === 0} ariaLabel={t('按模型筛选', 'Filter by model')}
-          options={[{ value: ALL_MODELS, label: t('全部模型', 'All models') }, ...choices.map(choice => ({ value: choice, label: name(choice) }))]}
-          onChange={setModel} />
-        <Button className="dshAnywhereFiltersEnd" variant="outline" size="sm" icon={<IconRefreshOutlineRegular size={16} />} disabled={loading}
-          onClick={() => { setAttempt(value => value + 1) }}>
-          {loading ? t('正在刷新…', 'Refreshing…') : t('刷新', 'Refresh')}
-        </Button>
-      </div>
       {problem !== undefined && (
         <div className="dshAnywhereInlineProblem" role="alert">
           <span>{problemText(problem, t)}</span>
-          <Button variant="ghost" size="sm" onClick={() => { setAttempt(value => value + 1) }}>{t('重试', 'Try again')}</Button>
+          <Button variant="ghost" size="sm" onClick={refresh}>{t('重试', 'Try again')}</Button>
         </div>
       )}
       {usage === undefined && problem === undefined && <p className="dshAnywhereSecondary" role="status">{t('正在读取用量…', 'Reading usage…')}</p>}
       {usage !== undefined && totals !== undefined && (
-        <div className="dshAnywhereBoard" id={`${id}-board`} data-loading={loading ? '' : undefined} aria-busy={loading}>
+        <div className="dshAnywhereBoard" id={`${boardId}-board`} data-loading={loading ? '' : undefined} aria-busy={loading}>
           <div className="dshAnywhereStats">
             <Stat label={t('花费', 'Spend')} value={formatMoney(totals.amount, money)} />
             <Stat label={t('请求', 'Requests')} value={formatCount(totals.requests, language)} />

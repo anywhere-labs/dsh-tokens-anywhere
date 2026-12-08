@@ -1526,7 +1526,7 @@ describe('Anywhere account', () => {
     try {
       await account.start()
       const signedOut = await account.snapshot()
-      expect(signedOut.editions).toEqual(['cn', 'global'])
+      expect(signedOut.editions).toEqual(['global', 'cn'])
       expect(signedOut.site).toBeUndefined()
       expect(server.calls).toEqual([])
 
@@ -1560,6 +1560,85 @@ describe('Anywhere account', () => {
       } finally {
         reopened.dispose()
       }
+    } finally {
+      account.dispose()
+    }
+  })
+
+  it('completes sign-in on the final production site after a cross-site switch and still rejects untrusted issuers', async () => {
+    // User clicks China site first, switches to International site in the browser, and returns with iss=tokens-anywhere.com.
+    const globalServer = fakeTokens(TOKENS_ANYWHERE_ORIGIN)
+    globalServer.status = { currency: 'USD', providers: ['deepseek', 'anthropic'] }
+    globalServer.models = { chat: ['deepseek-v4-pro'], anthropic: ['claude-sonnet-4-6'] }
+    const fake = services()
+    const account = new AnywhereAccount(fake.credentials as never, fake.settings as never, fake.shell as never, TOKENS_ANYWHERE_ORIGIN)
+    try {
+      await account.start()
+      const cnAttempt = await account.begin('cn')
+      const cnUrl = new URL(cnAttempt.authorizeUrl)
+      expect(cnUrl.origin).toBe(TOKENS_ANYWHERE_CN_ORIGIN)
+
+      globalServer.challenge = cnUrl.searchParams.get('code_challenge') ?? ''
+      globalServer.redirectUri = cnUrl.searchParams.get('redirect_uri') ?? ''
+      const reply = await get(`${globalServer.redirectUri}?code=the-code&iss=${encodeURIComponent(TOKENS_ANYWHERE_ORIGIN)}&state=${cnUrl.searchParams.get('state')}`)
+      expect(reply).toMatchObject({ status: 302, location: `${TOKENS_ANYWHERE_ORIGIN}/oauth/done/` })
+      const signedIn = await account.snapshot()
+      expect(signedIn.origin).toBe(TOKENS_ANYWHERE_ORIGIN)
+      expect(signedIn.money).toMatchObject({ currency: 'USD' })
+      expect(fake.providers['tokens-anywhere-deepseek']).toMatchObject({ baseURL: `${TOKENS_ANYWHERE_ORIGIN}/v1` })
+      await account.signOut()
+
+      // Reverse direction: user clicks International site first and finishes on China site.
+      const cnServer = fakeTokens(TOKENS_ANYWHERE_CN_ORIGIN)
+      cnServer.status = { currency: 'CNY', providers: ['deepseek'] }
+      cnServer.models = { chat: ['deepseek-v4-pro'], anthropic: [] }
+      const globalAttempt = await account.begin('global')
+      const globalUrl = new URL(globalAttempt.authorizeUrl)
+      expect(globalUrl.origin).toBe(TOKENS_ANYWHERE_ORIGIN)
+      cnServer.challenge = globalUrl.searchParams.get('code_challenge') ?? ''
+      cnServer.redirectUri = globalUrl.searchParams.get('redirect_uri') ?? ''
+      const cnReply = await get(`${cnServer.redirectUri}?code=the-code&iss=${encodeURIComponent(TOKENS_ANYWHERE_CN_ORIGIN)}&state=${globalUrl.searchParams.get('state')}`)
+      expect(cnReply).toMatchObject({ status: 302, location: `${TOKENS_ANYWHERE_CN_ORIGIN}/oauth/done/` })
+      expect((await account.snapshot()).origin).toBe(TOKENS_ANYWHERE_CN_ORIGIN)
+      await account.signOut()
+
+      // Untrusted third-party issuer is still rejected even during production two-site sign-in.
+      const thirdPartyAttempt = await account.begin('global')
+      const thirdPartyUrl = new URL(thirdPartyAttempt.authorizeUrl)
+      await get(`${thirdPartyUrl.searchParams.get('redirect_uri')}?code=the-code&iss=${encodeURIComponent('https://evil.example')}&state=${thirdPartyUrl.searchParams.get('state')}`)
+      expect((await account.snapshot()).attempt).toMatchObject({ phase: 'failed', error: { code: 'rejected', detail: 'iss' } })
+    } finally {
+      account.dispose()
+    }
+  })
+
+  it('supports signing in to a user-provided custom origin and enforces strict issuer matching for it', async () => {
+    const customOrigin = 'https://staging.tokens.example'
+    const server = fakeTokens(customOrigin)
+    const fake = services()
+    const account = new AnywhereAccount(fake.credentials as never, fake.settings as never, fake.shell as never, TOKENS_ANYWHERE_ORIGIN)
+    try {
+      await account.start()
+      await expect(account.begin(undefined, 'http://staging.tokens.example')).rejects.toMatchObject({ code: 'rejected', detail: 'invalid origin' })
+      await expect(account.begin(undefined, 'https://user:pass@staging.tokens.example')).rejects.toMatchObject({ code: 'rejected', detail: 'invalid origin' })
+
+      // Custom origin sign-in must reject mismatched issuers, including official production origins.
+      const strictAttempt = await account.begin(undefined, `${customOrigin}/console/`)
+      const strictUrl = new URL(strictAttempt.authorizeUrl)
+      expect(strictUrl.origin).toBe(customOrigin)
+      await get(`${strictUrl.searchParams.get('redirect_uri')}?code=the-code&iss=${encodeURIComponent(TOKENS_ANYWHERE_ORIGIN)}&state=${strictUrl.searchParams.get('state')}`)
+      expect((await account.snapshot()).attempt).toMatchObject({ phase: 'failed', error: { code: 'rejected', detail: 'iss' } })
+
+      // Matching custom origin succeeds and persists the custom origin.
+      const attempt = await account.begin(undefined, `${customOrigin}/custom-path`)
+      const url = new URL(attempt.authorizeUrl)
+      expect(url.origin).toBe(customOrigin)
+      server.challenge = url.searchParams.get('code_challenge') ?? ''
+      server.redirectUri = url.searchParams.get('redirect_uri') ?? ''
+      const reply = await get(`${server.redirectUri}?code=the-code&iss=${encodeURIComponent(customOrigin)}&state=${url.searchParams.get('state')}`)
+      expect(reply).toMatchObject({ status: 302, location: `${customOrigin}/oauth/done/` })
+      expect((await account.snapshot()).origin).toBe(customOrigin)
+      expect(fake.providers['tokens-anywhere-deepseek']).toMatchObject({ baseURL: `${customOrigin}/v1` })
     } finally {
       account.dispose()
     }
