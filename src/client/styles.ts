@@ -6,6 +6,8 @@
  * entry pages' frame (the Plugins page); the usage board follows the one-series chart spec: thin columns, hairline grid,
  * text in text tokens.
  */
+import { TOKENS_ANYWHERE_WORDMARK_MASK_URI } from './wordmark.ts'
+
 const SERIES = 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4176e6)'
 const STYLE_ID = 'tokens-anywhere-styles'
 
@@ -256,6 +258,27 @@ body[data-ds-dark-theme] [data-anywhere-login-ui],
   line-height: 1.35;
   letter-spacing: -0.01em;
   color: var(--au-foreground);
+}
+.dshAnywhereWordmark {
+  position: relative;
+  display: inline-block;
+  font-size: 1.16em;
+  width: 5.67em;
+  height: 0.942em;
+  line-height: 1;
+  vertical-align: -0.21em;
+  margin: 0 0.06em;
+  color: transparent;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.dshAnywhereWordmark::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: var(--au-foreground);
+  -webkit-mask: url("${TOKENS_ANYWHERE_WORDMARK_MASK_URI}") no-repeat center / contain;
+  mask: url("${TOKENS_ANYWHERE_WORDMARK_MASK_URI}") no-repeat center / contain;
 }
 .dshAnywhereLoginClose {
   flex: none;

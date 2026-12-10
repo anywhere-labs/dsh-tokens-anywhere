@@ -2556,6 +2556,7 @@ describe('signed-out login flow UI', () => {
     expect(accountSrc).not.toContain('体验金')
     expect(stylesSrc).toContain('[data-anywhere-login-ui]')
     expect(stylesSrc).toContain('.dshAnywhereLoginSplitBtn')
+    expect(stylesSrc).toContain('.dshAnywhereWordmark')
     expect(stylesSrc).toContain('corner-shape: round;')
   })
 })

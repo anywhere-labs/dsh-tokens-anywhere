@@ -196,7 +196,11 @@ function SignedOut({ state, t, language, busy, run, signIn, notice }: {
         >
           <div className="dshAnywhereLoginModal" data-anywhere-login-ui="" data-tokens-anywhere-site-modal="">
             <div className="dshAnywhereLoginHeader">
-              <h2 className="dshAnywhereLoginTitle">{modalTitle}</h2>
+              <h2 className="dshAnywhereLoginTitle">
+                {zh
+                  ? <>登录 <span className="dshAnywhereWordmark">Tokens Anywhere</span></>
+                  : <>Sign in to <span className="dshAnywhereWordmark">Tokens Anywhere</span></>}
+              </h2>
               <button
                 type="button"
                 className="dshAnywhereLoginClose"
