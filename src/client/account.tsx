@@ -11,7 +11,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   AGENTS_ANYWHERE_ORIGIN, ANYWHERE_ACCOUNT_ROUTES, TOKENS_ANYWHERE_CN_ORIGIN, TOKENS_ANYWHERE_ORIGIN,
-  anywhereProviderFamily, compareFamilies, tokensAnywhereOverride,
+  anywhereProviderFamily, compareFamilies, sanitizeAvatarUrl, tokensAnywhereOverride,
   type AnywhereAccountSnapshot, type AnywhereEdition, type AnywhereModelFamily, type AnywhereProblem, type AnywhereSite,
 } from '../account.ts'
 import { ToggleRow } from './controls.tsx'
@@ -316,9 +316,33 @@ function LocalCurrencyRow({ state, t, act }: {
   )
 }
 
+/** Profile picture synced from Tokens Anywhere, falling back to the generic person icon while absent or unreadable. */
+export function AnywhereAvatar({ avatarUrl, retryKey = 0 }: { avatarUrl?: string; retryKey?: number }) {
+  const [failed, setFailed] = useState<{ readonly url: string; readonly retryKey: number }>()
+  const safeUrl = sanitizeAvatarUrl(avatarUrl)
+  const src = safeUrl !== undefined && (failed?.url !== safeUrl || failed.retryKey !== retryKey) ? safeUrl : undefined
+  return (
+    <span className="dshAnywhereAvatar">
+      {src !== undefined ? (
+        <img
+          className="dshAnywhereAvatarImg"
+          src={src}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          onLoad={() => { setFailed(undefined) }}
+          onError={() => { setFailed({ url: src, retryKey }) }}
+        />
+      ) : (
+        <IconUserOutlineRegular size={20} />
+      )}
+    </span>
+  )
+}
+
 function SignedIn({
   state, t, language, busy, run, signIn, act, modelSettings, placement,
-  refreshingBalance, onRefreshBalance, refreshingModels, onRefreshModels, onEnterModels, foregroundTick,
+  refreshingBalance, onRefreshBalance, refreshingModels, onRefreshModels, onEnterModels, foregroundTick, avatarRetryKey,
 }: {
   state: AnywhereAccountSnapshot
   t: Copy
@@ -335,6 +359,7 @@ function SignedIn({
   onRefreshModels: () => Promise<void>
   onEnterModels: () => void
   foregroundTick: number
+  avatarRetryKey: number
 }) {
   const navId = useId()
   const [selected, setSelected] = useState<AccountTab>('usage')
@@ -368,7 +393,7 @@ function SignedIn({
       <div className="dshAnywhereBalanceCard">
         <div className="dshAnywhereRow">
           <div className="dshAnywhereIdentity">
-            <span className="dshAnywhereAvatar"><IconUserOutlineRegular size={20} /></span>
+            <AnywhereAvatar avatarUrl={account.avatarUrl} retryKey={avatarRetryKey} />
             <span className="dshAnywhereIdentityCopy">
               <span className="dshAnywhereName">{account.displayName || account.email}</span>
               <span className="dshAnywhereSecondary">{account.displayName !== '' && account.email !== '' ? account.email : t('已登录', 'Signed in')}</span>
@@ -399,30 +424,43 @@ function SignedIn({
             </span>
           </div>
         ) : (
-          <div className="dshAnywhereRow">
-            <span>{t('账户余额', 'Balance')}</span>
-            <span className="dshAnywhereActions">
-              {state.balance !== undefined ? (
-                <span className="dshAnywhereAmountColumn">
-                  <span className="dshAnywhereAmount">{formatMoney(state.balance.available, money)}</span>
-                </span>
-              ) : (
-                <span className="dshAnywhereSecondary">{state.balanceError === undefined ? t('正在读取…', 'Reading…') : problemText(state.balanceError, t)}</span>
-              )}
-              <button
-                type="button"
-                className="dshAnywhereBalanceRefresh"
-                aria-label={t('刷新余额', 'Refresh balance')}
-                title={t('刷新余额', 'Refresh balance')}
-                disabled={refreshingBalance}
-                data-spinning={refreshingBalance ? '' : undefined}
-                onClick={() => { void onRefreshBalance() }}
-              >
-                <IconRefreshOutlineRegular size={16} />
-              </button>
-              <ExternalLink className="dshAnywhereLinkButton dshAnywherePrimary" href={`${state.origin}/console/settings/billing/`}>{t('充值', 'Top up')}</ExternalLink>
-            </span>
-          </div>
+          <>
+            <div className="dshAnywhereRow">
+              <span>{t('账户余额', 'Balance')}</span>
+              <span className="dshAnywhereActions">
+                {state.balance !== undefined ? (
+                  <span className="dshAnywhereAmountColumn">
+                    <span className="dshAnywhereAmount">{formatMoney(state.balance.available, money)}</span>
+                  </span>
+                ) : (
+                  <span className="dshAnywhereSecondary">{state.balanceError === undefined ? t('正在读取…', 'Reading…') : problemText(state.balanceError, t)}</span>
+                )}
+                <button
+                  type="button"
+                  className="dshAnywhereBalanceRefresh"
+                  aria-label={t('刷新余额', 'Refresh balance')}
+                  title={t('刷新余额', 'Refresh balance')}
+                  disabled={refreshingBalance}
+                  data-spinning={refreshingBalance ? '' : undefined}
+                  onClick={() => { void onRefreshBalance() }}
+                >
+                  <IconRefreshOutlineRegular size={16} />
+                </button>
+                <ExternalLink className="dshAnywhereLinkButton dshAnywherePrimary" href={`${state.origin}/console/settings/billing/`}>{t('充值', 'Top up')}</ExternalLink>
+              </span>
+            </div>
+            {state.balance !== undefined && (
+              <>
+                <div className="dshAnywhereDivider" />
+                <div className="dshAnywhereRow">
+                  <span>{t('赠金余额', 'Bonus balance')}</span>
+                  <span className="dshAnywhereAmountColumn">
+                    <span className="dshAnywhereAmount">{formatMoney(state.balance.bonus ?? '0.000000', money)}</span>
+                  </span>
+                </div>
+              </>
+            )}
+          </>
         )}
       </div>
 
@@ -518,6 +556,7 @@ export function AnywhereAccountSettings({ language, modelSettings, placement, wa
   const [refreshingBalance, setRefreshingBalance] = useState(false)
   const [refreshingModels, setRefreshingModels] = useState(false)
   const [foregroundTick, setForegroundTick] = useState(0)
+  const [avatarRetryTick, setAvatarRetryTick] = useState(0)
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
@@ -609,6 +648,7 @@ export function AnywhereAccountSettings({ language, modelSettings, placement, wa
 
   const refreshBalance = useCallback(async (): Promise<void> => {
     setRefreshingBalance(true)
+    setAvatarRetryTick(value => value + 1)
     setError(undefined)
     try {
       const reply = await callHost(`${ANYWHERE_ACCOUNT_ROUTES.state}?refresh=balance`)
@@ -685,6 +725,7 @@ export function AnywhereAccountSettings({ language, modelSettings, placement, wa
             refreshingModels={refreshingModels} onRefreshModels={refreshModels}
             onEnterModels={enterModels}
             foregroundTick={foregroundTick}
+            avatarRetryKey={foregroundTick + avatarRetryTick}
           />
         )}
       </div>

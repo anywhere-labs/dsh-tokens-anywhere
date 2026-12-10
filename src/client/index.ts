@@ -12,7 +12,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { AnywhereAccountSettings } from './account.tsx'
-import { AnywhereAccountGlyph, anywherePlacement, registerAnywhereEntries } from './entries.tsx'
+import { AnywhereSettingsGlyph, anywherePlacement, registerAnywhereEntries } from './entries.tsx'
 import type { ModelSettings } from './models.tsx'
 import type { AnywherePlacement, WatchRoutes } from './shared.ts'
 import { installAnywhereAccountStyles } from './styles.ts'
@@ -78,7 +78,7 @@ export function apply(ctx: Context): void {
     inject: () => ({ modelSettings, placement, watchRoutes }),
   }, AnywhereAccount))
   // The settings shell draws a section's navigation glyph from the `settings.section.icon` slot, keyed by the section id.
-  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({ name: 'settings.section.icon', id: 'tokens-anywhere' }, AnywhereAccountGlyph))
+  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({ name: 'settings.section.icon', id: 'tokens-anywhere' }, AnywhereSettingsGlyph))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: 'tokens-anywhere', order: 90, locale: 'tokens-anywhere', label: () => t('title'),
     inject: () => ({ modelSettings, placement, watchRoutes }),

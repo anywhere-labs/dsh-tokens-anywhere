@@ -6,6 +6,15 @@
  */
 import type { AnywhereLocalFile } from '../account.ts'
 
+/** Sign-in terminal outcome reported back to an optional Desktop host shell. */
+export interface TokensAnywhereSignInOutcome {
+  readonly attemptId: string
+  readonly initialOrigin: string
+  readonly finalOrigin: string
+  readonly status: 'succeeded' | 'failed' | 'cancelled' | 'expired'
+  readonly errorCode?: string
+}
+
 /** What DSH Desktop's shell does for the sign-in. */
 export interface TokensAnywhereDesktop {
   /** Open an attempt's authorize page (in the system browser, or a built-in window on earlier Desktop shells). */
@@ -24,6 +33,8 @@ export interface TokensAnywhereDesktop {
   onLinkOpened(listener: () => void): () => void
   /** Show one of the account's local files in the file manager. */
   revealFile?(file: AnywhereLocalFile): void
+  /** Optional hook receiving terminal sign-in outcomes for host-level attribution/telemetry. */
+  reportSignInOutcome?(outcome: TokensAnywhereSignInOutcome): void
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -83,6 +94,10 @@ export class AnywhereShell {
 
   revealFile(file: AnywhereLocalFile): void {
     if (!this.disposed) this.desktop?.revealFile?.(file)
+  }
+
+  reportSignInOutcome(outcome: TokensAnywhereSignInOutcome): void {
+    if (!this.disposed) this.desktop?.reportSignInOutcome?.(outcome)
   }
 
   /** Seal a secret, or undefined where nothing can. */

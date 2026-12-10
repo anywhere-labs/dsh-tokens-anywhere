@@ -14,7 +14,7 @@ import { credentialKey, credentialRef, type CredentialProvider } from '@deepseek
 import type { SettingsForms } from '@deepseek-ai/dsh-settings'
 import {
   ANYWHERE_ACCOUNT_ROUTES, ANYWHERE_API_KEY_REF, ANYWHERE_EDITIONS, TOKENS_ANYWHERE_ORIGIN, TOKENS_ANYWHERE_ORIGINS,
-  TOKENS_ANYWHERE_URL_VARIABLE, beijingDates, isProductionTokensOrigin, tokensAnywhereOverride,
+  TOKENS_ANYWHERE_URL_VARIABLE, beijingDates, isProductionTokensOrigin, sanitizeAvatarUrl, tokensAnywhereOverride,
   type AnywhereAccountSnapshot, type AnywhereCurrency, type AnywhereEdition, type AnywhereMoneyDisplay, type AnywhereProblem,
   type AnywhereSignInPhase, type AnywhereSite, type AnywhereUsageRows,
 } from '../account.ts'
@@ -23,7 +23,7 @@ import type { AnywhereSettings } from './settings.ts'
 import { AnywhereShell } from './shell.ts'
 import {
   AnywhereError, TokensApi, TokensGrantError, anywhereProblem, exchangeTokensCode, readTokensSite, readYuanRate, refreshTokens,
-  revokeTokens, tokensAuthorizeUrl,
+  revokeTokens, tokensAuthorizeUrl, type TokensUser,
 } from './tokens-client.ts'
 
 const NO_STORE = { 'cache-control': 'no-store' }
@@ -33,6 +33,13 @@ const ATTEMPT_TIMEOUT_MS = 10 * 60_000
 const BALANCE_MAX_AGE_MS = 30_000
 /** Minimum gap between page-enter / window-focus balance refreshes so rapid switches or multiple panes do not spam the server. */
 const FOCUS_BALANCE_COOLDOWN_MS = 5_000
+/** The account profile (display name, email, avatar) is re-read in the background on the same cadence as the balance. */
+const PROFILE_MAX_AGE_MS = 30_000
+const PROFILE_RETRY_MS = 30_000
+/** Minimum gap between page-enter / window-focus profile refreshes, aligned with the Tokens Anywhere console. */
+const FOCUS_PROFILE_COOLDOWN_MS = 5_000
+/** Maximum time an enter/focus/refresh state read waits for an in-flight profile read so slow networks never stall the reply. */
+const PROFILE_CHECK_WAIT_MS = 2_000
 /** The day's yuan rate is kept an hour, as the Tokens Anywhere console keeps it; a failed read is tried again a minute on. */
 const RATE_MAX_AGE_MS = 3_600_000
 const RATE_RETRY_MS = 60_000
@@ -57,7 +64,7 @@ interface AccountRecord {
   readonly version: 3
   /** The Tokens Anywhere the account signed in to; its tokens and key work only there. */
   readonly origin: string
-  readonly user: { readonly displayName: string; readonly email: string }
+  readonly user: { readonly displayName: string; readonly email: string; readonly avatarUrl?: string }
   /** The grant's key; its secret is the API key credential. */
   readonly key: { readonly id: string; readonly prefix: string }
   /** The refresh token as the OS credential store sealed it; present when OS sealing succeeded. */
@@ -80,6 +87,21 @@ function isAccountRecord(value: unknown): value is AccountRecord {
   return record?.version === 3 && typeof record.origin === 'string' && typeof record.key?.id === 'string'
 }
 
+function accountUserOf(user: TokensUser): AccountRecord['user'] {
+  const avatarUrl = sanitizeAvatarUrl(user.avatarUrl)
+  return {
+    displayName: user.displayName || user.loginName,
+    email: user.email,
+    ...(avatarUrl === undefined ? {} : { avatarUrl }),
+  }
+}
+
+function sameAccountUser(a: AccountRecord['user'], b: AccountRecord['user']): boolean {
+  return a.displayName === b.displayName
+    && a.email === b.email
+    && sanitizeAvatarUrl(a.avatarUrl) === sanitizeAvatarUrl(b.avatarUrl)
+}
+
 /** Store the refresh token sealed when the OS store is available, else directly in DSH's 0600 credentials document. */
 function tokenStorage(refreshToken: string, sealed: string | undefined): Pick<AccountRecord, 'sealedRefreshToken' | 'refreshToken'> {
   return sealed !== undefined ? { sealedRefreshToken: sealed } : { refreshToken }
@@ -87,6 +109,8 @@ function tokenStorage(refreshToken: string, sealed: string | undefined): Pick<Ac
 
 interface Attempt {
   readonly id: string
+  readonly initialOrigin: string
+  readonly trackingId?: string
   origin: string
   /** Production two-site sign-ins may finish on either official Tokens Anywhere site after a cross-site switch. */
   readonly allowCrossSiteIss: boolean
@@ -97,6 +121,22 @@ interface Attempt {
   readonly controller: AbortController
   callback?: LoopbackCallback
   timer?: NodeJS.Timeout
+}
+
+function sanitizeAuthorizeParams(raw: unknown): Readonly<Record<string, string>> | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const out: Record<string, string> = {}
+  let count = 0
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 16) break
+    if (!/^(?:ta|utm)_[a-z0-9_]{1,40}$/.test(key)) continue
+    if (typeof value !== 'string') continue
+    const trimmed = value.trim()
+    if (trimmed === '' || trimmed.length > 512) continue
+    out[key] = trimmed
+    count++
+  }
+  return count > 0 ? out : undefined
 }
 
 function base64url(bytes: Buffer): string {
@@ -229,6 +269,9 @@ export class AnywhereAccount {
   private balance: AnywhereAccountSnapshot['balance']
   private balanceError: AnywhereProblem | undefined
   private balancePending: Promise<void> | undefined
+  private profileCheckedAt: number | undefined
+  private profileFailedAt: number | undefined
+  private profilePending: Promise<void> | undefined
   /** The account's local currency setting in the console, read with each balance; undefined until read, or where it cannot be. */
   private localCurrency: boolean | undefined
   /** The day's yuan rate at the Tokens Anywhere it came from, undefined in `rate` while there is none. */
@@ -274,7 +317,10 @@ export class AnywhereAccount {
     void this.readSite(account.origin)
     this.schedule()
     void this.sync()
-    if (!this.sessionEnded) void this.refreshBalance(account)
+    if (!this.sessionEnded) {
+      void this.refreshBalance(account)
+      void this.refreshProfile(account)
+    }
   }
 
   private async openStored(): Promise<AccountRecord | undefined> {
@@ -349,6 +395,9 @@ export class AnywhereAccount {
       && (this.balance === undefined || Date.now() - Date.parse(this.balance.checkedAt) > BALANCE_MAX_AGE_MS)) {
       void this.refreshBalance(account)
     }
+    if (account !== undefined && !this.sessionEnded) {
+      void this.refreshProfile(account)
+    }
     if (account !== undefined && this.models.loaded && this.models.writes()) {
       void this.checkModelsUpdate()
     }
@@ -359,6 +408,7 @@ export class AnywhereAccount {
     if (siteKnown) void this.readSite(origin)
     const site = siteKnown ? this.siteOf(origin) : undefined
     const catalog = account === undefined ? undefined : await this.models.view()
+    const avatarUrl = account === undefined ? undefined : sanitizeAvatarUrl(account.user.avatarUrl)
     return {
       origin,
       ...(account === undefined && !this.singleOrigin ? { editions: ANYWHERE_EDITIONS } : {}),
@@ -370,7 +420,9 @@ export class AnywhereAccount {
         ...(attempt.error === undefined ? {} : { error: attempt.error }),
       } }),
       ...(account === undefined ? {} : { account: {
-        displayName: account.user.displayName, email: account.user.email, keyPrefix: account.key.prefix,
+        displayName: account.user.displayName, email: account.user.email,
+        ...(avatarUrl === undefined ? {} : { avatarUrl }),
+        keyPrefix: account.key.prefix,
         connectedAt: account.connectedAt,
         ...(this.sessionEnded ? { sessionEnded: true } : {}),
         ...(this.memoryOnly ? { memoryOnly: true } : {}),
@@ -395,8 +447,12 @@ export class AnywhereAccount {
   }
 
   /** Start a sign-in, or return the one waiting for the browser for the same origin. */
-  begin(edition?: AnywhereEdition, customOrigin?: string): Promise<{ id: string; authorizeUrl: string; opened: boolean }> {
-    return this.serial(() => this.startAttempt(edition, customOrigin))
+  begin(
+    edition?: AnywhereEdition,
+    customOrigin?: string,
+    authorizeParams?: Readonly<Record<string, string>>,
+  ): Promise<{ id: string; authorizeUrl: string; opened: boolean }> {
+    return this.serial(() => this.startAttempt(edition, customOrigin, authorizeParams))
   }
 
   private async resolveSignInOrigin(edition?: AnywhereEdition, customOrigin?: string): Promise<{ origin: string; allowCrossSiteIss: boolean }> {
@@ -412,10 +468,17 @@ export class AnywhereAccount {
     return { origin: this.origin, allowCrossSiteIss: isProductionTokensOrigin(this.origin) }
   }
 
-  private async startAttempt(edition?: AnywhereEdition, customOrigin?: string): Promise<{ id: string; authorizeUrl: string; opened: boolean }> {
+  private async startAttempt(
+    edition?: AnywhereEdition,
+    customOrigin?: string,
+    authorizeParams?: Readonly<Record<string, string>>,
+  ): Promise<{ id: string; authorizeUrl: string; opened: boolean }> {
     const { origin, allowCrossSiteIss } = await this.resolveSignInOrigin(edition, customOrigin)
+    const extraParams = isProductionTokensOrigin(origin) ? sanitizeAuthorizeParams(authorizeParams) : undefined
+    const trackingId = extraParams?.ta_attempt_id
     const current = this.attempt
-    if (current?.phase === 'waiting-browser' && current.origin === origin && current.allowCrossSiteIss === allowCrossSiteIss && current.authorizeUrl !== undefined && current.callback !== undefined) {
+    if (current?.phase === 'waiting-browser' && current.origin === origin && current.allowCrossSiteIss === allowCrossSiteIss
+      && current.trackingId === trackingId && current.authorizeUrl !== undefined && current.callback !== undefined) {
       // Asking again for the same site opens the sign-in page again, as the official sign-in does.
       const opened = this.shell.openLogin(current.authorizeUrl, current.callback.redirectUri) === true
       current.openedInWindow = opened && this.shell.opensLoginInWindow
@@ -423,12 +486,18 @@ export class AnywhereAccount {
     }
     if (current !== undefined && (current.phase === 'exchanging' || current.phase === 'configuring')) throw new AnywhereError('busy')
     this.endAttempt('cancelled')
-    const attempt: Attempt = { id: randomUUID(), origin, allowCrossSiteIss, phase: 'waiting-browser', controller: new AbortController() }
+    const attempt: Attempt = {
+      id: randomUUID(), initialOrigin: origin, ...(trackingId === undefined ? {} : { trackingId }),
+      origin, allowCrossSiteIss, phase: 'waiting-browser', controller: new AbortController(),
+    }
     const callback: LoopbackCallback = new LoopbackCallback(`${origin}/oauth/done/`,
       (result): Promise<string | void> => this.serial(() => this.complete(attempt, callback, result)))
     await callback.listen()
     attempt.callback = callback
-    attempt.authorizeUrl = tokensAuthorizeUrl(origin, { redirectUri: callback.redirectUri, state: callback.state, challenge: callback.challenge })
+    attempt.authorizeUrl = tokensAuthorizeUrl(origin, {
+      redirectUri: callback.redirectUri, state: callback.state, challenge: callback.challenge,
+      ...(extraParams === undefined ? {} : { extraParams }),
+    })
     attempt.timer = setTimeout(() => {
       if (attempt.phase === 'waiting-browser') this.finish(attempt, 'expired', { code: 'expired' })
     }, ATTEMPT_TIMEOUT_MS)
@@ -469,6 +538,15 @@ export class AnywhereAccount {
     attempt.callback?.close()
     // The page shows the outcome; a cancelled attempt was the user's own doing.
     this.shell.closeLogin(phase !== 'cancelled')
+    if (phase === 'succeeded' || phase === 'failed' || phase === 'cancelled' || phase === 'expired') {
+      this.shell.reportSignInOutcome?.({
+        attemptId: attempt.trackingId ?? attempt.id,
+        initialOrigin: attempt.initialOrigin,
+        finalOrigin: attempt.origin,
+        status: phase,
+        ...(problem === undefined ? {} : { errorCode: problem.code }),
+      })
+    }
   }
 
   private endAttempt(phase: AnywhereSignInPhase): void {
@@ -513,7 +591,7 @@ export class AnywhereAccount {
       if (this.local.storeKey()) await this.credentials.set(credentialRef(ANYWHERE_API_KEY_REF), key.secret)
       const sealed = await this.shell.seal(set.refreshToken)
       const record: AccountRecord = {
-        version: 3, origin, user: { displayName: user.displayName || user.loginName, email: user.email },
+        version: 3, origin, user: accountUserOf(user),
         key: { id: key.id, prefix: key.prefix },
         ...tokenStorage(set.refreshToken, sealed),
         connectedAt: new Date().toISOString(),
@@ -527,6 +605,9 @@ export class AnywhereAccount {
       this.memoryOnly = false
       this.balance = undefined
       this.balanceError = undefined
+      this.profileCheckedAt = Date.now()
+      this.profileFailedAt = undefined
+      this.profilePending = undefined
       this.localCurrency = undefined
       this.finish(attempt, 'succeeded')
       this.schedule()
@@ -650,6 +731,8 @@ export class AnywhereAccount {
       return currentSecret
     })
     if (secret !== undefined) await this.checkModelsUpdate({ force: true })
+    const account = await this.account()
+    if (account !== undefined && !this.sessionEnded) void this.refreshProfile(account, { force: true })
   }
 
   /**
@@ -698,20 +781,75 @@ export class AnywhereAccount {
     await this.refreshBalance(account)
   }
 
+  /** Re-read `/api/v1/me` (display name, email, avatar) when signed in, respecting an optional cooldown for enter/focus events. */
+  async refreshProfileNow(options?: { minAgeMs?: number }): Promise<void> {
+    const account = await this.account()
+    if (account === undefined || this.sessionEnded) return
+    await this.refreshProfile(account, options === undefined ? { force: true } : options)
+  }
+
   /** Optional refresh hooks on `GET /api/tokens-anywhere/state` (page entry, window focus, or explicit balance refresh). */
   async onStateRequest(query: URLSearchParams): Promise<void> {
-    const waitModelCheck = async (check: Promise<void>): Promise<void> => {
+    const waitBounded = async (task: Promise<void>, limitMs: number): Promise<void> => {
       let timer: NodeJS.Timeout | undefined
-      await Promise.race([check, new Promise<void>((resolve) => { timer = setTimeout(resolve, MODEL_CHECK_WAIT_MS) })])
+      await Promise.race([task, new Promise<void>((resolve) => { timer = setTimeout(resolve, limitMs) })])
       clearTimeout(timer)
     }
     if (query.get('refresh') === 'balance') {
       const check = this.checkModelsUpdate({ minAgeMs: MODEL_CHECK_ENTER_COOLDOWN_MS })
-      await Promise.all([this.refreshBalanceNow(), waitModelCheck(check)])
+      const profile = this.refreshProfileNow()
+      await Promise.all([
+        this.refreshBalanceNow(),
+        waitBounded(profile, PROFILE_CHECK_WAIT_MS),
+        waitBounded(check, MODEL_CHECK_WAIT_MS),
+      ])
     } else if (query.get('enter') === '1' || query.get('focus') === '1') {
       const check = this.checkModelsUpdate({ minAgeMs: MODEL_CHECK_ENTER_COOLDOWN_MS })
-      await Promise.all([this.refreshBalanceNow({ minAgeMs: FOCUS_BALANCE_COOLDOWN_MS }), waitModelCheck(check)])
+      const profile = this.refreshProfileNow({ minAgeMs: FOCUS_PROFILE_COOLDOWN_MS })
+      await Promise.all([
+        this.refreshBalanceNow({ minAgeMs: FOCUS_BALANCE_COOLDOWN_MS }),
+        waitBounded(profile, PROFILE_CHECK_WAIT_MS),
+        waitBounded(check, MODEL_CHECK_WAIT_MS),
+      ])
     }
+  }
+
+  /** Sync display name, email, and avatar from `GET /api/v1/me` without failing state reads or rewriting unchanged records. */
+  private refreshProfile(account: AccountRecord, options?: { force?: boolean; minAgeMs?: number }): Promise<void> {
+    if (this.sessionEnded) return Promise.resolve()
+    const now = Date.now()
+    if (!options?.force) {
+      const cooldown = options?.minAgeMs ?? PROFILE_MAX_AGE_MS
+      if (options?.minAgeMs === undefined && this.profileFailedAt !== undefined && now - this.profileFailedAt < PROFILE_RETRY_MS) {
+        return Promise.resolve()
+      }
+      if (this.profileCheckedAt !== undefined && now - this.profileCheckedAt < cooldown) {
+        return Promise.resolve()
+      }
+    }
+    if (this.profilePending !== undefined) return this.profilePending
+    const done: Promise<void> = (async () => {
+      try {
+        const me = await this.api(account.origin).me(this.lifetime.signal)
+        const nextUser = accountUserOf(me)
+        const latest = await this.account()
+        if (latest === undefined || latest.origin !== account.origin || latest.connectedAt !== account.connectedAt) return
+        if (!sameAccountUser(latest.user, nextUser)) {
+          await this.credentials.modifyRecord(ACCOUNT_RECORD, async (current) => {
+            if (current?.kind !== 'grant' || !isAccountRecord(current.payload)) return undefined
+            if (current.payload.origin !== account.origin || current.payload.connectedAt !== account.connectedAt) return undefined
+            if (sameAccountUser(current.payload.user, nextUser)) return undefined
+            return { kind: 'grant', payload: { ...current.payload, user: nextUser } }
+          })
+        }
+        this.profileCheckedAt = Date.now()
+        this.profileFailedAt = undefined
+      } catch {
+        if (!this.lifetime.signal.aborted) this.profileFailedAt = Date.now()
+      }
+    })().finally(() => { if (this.profilePending === done) this.profilePending = undefined })
+    this.profilePending = done
+    return done
   }
 
   private refreshBalance(account: AccountRecord): Promise<void> {
@@ -783,13 +921,16 @@ export class AnywhereAccount {
     await this.currency.save(change.localCurrency)
   }
 
-  /** Re-read the site metadata, key, model list (applying any pending updates), and balance. */
+  /** Re-read the site metadata, key, model list (applying any pending updates), profile, and balance. */
   async refresh(): Promise<void> {
     const account = await this.account()
     if (account === undefined) return
     this.balance = undefined
     await this.sync({ forceSite: true })
-    if (!this.sessionEnded) await this.refreshBalance(account)
+    if (!this.sessionEnded) {
+      const latest = await this.account() ?? account
+      await Promise.all([this.refreshBalance(latest), this.refreshProfile(latest, { force: true })])
+    }
   }
 
   /** The account's usage for the last 7 or 30 Beijing days, by day and model. */
@@ -814,6 +955,9 @@ export class AnywhereAccount {
     this.memoryOnly = false
     this.balance = undefined
     this.balanceError = undefined
+    this.profileCheckedAt = undefined
+    this.profileFailedAt = undefined
+    this.profilePending = undefined
     this.localCurrency = undefined
     this.modelsCheckedAt = undefined
     this.modelsCheckFailedAt = undefined
@@ -1000,6 +1144,7 @@ export function installAnywhereAccount(ctx: Context, settings: AnywhereSettings)
       [ANYWHERE_ACCOUNT_ROUTES.signIn, 'POST', body => current.begin(
         body.edition === 'cn' || body.edition === 'global' ? body.edition : undefined,
         typeof body.customOrigin === 'string' ? body.customOrigin : undefined,
+        sanitizeAuthorizeParams(body.authorizeParams),
       )],
       [ANYWHERE_ACCOUNT_ROUTES.cancel, 'POST', async (body) => { current.cancel(String(body.id ?? '')) }],
       [ANYWHERE_ACCOUNT_ROUTES.signOut, 'POST', () => current.signOut()],

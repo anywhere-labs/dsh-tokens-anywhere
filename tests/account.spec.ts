@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
@@ -7,7 +9,7 @@ import {
   ANYWHERE_API_KEY_REF, ANYWHERE_ROUTE_IDS, TOKENS_ANYWHERE_CN_ORIGIN, TOKENS_ANYWHERE_ORIGIN, anywhereFamilyName,
   anywhereProviderFamily, anywhereRoutes, beijingDates, commonThinkingLevel, conversationProviders, defaultPricedModels,
   diffAnywhereModels, geminiHasBothFormats, isAnywhereRoute, nonChatModelIds, offeredAnywhereModels, planAnywhereModels,
-  providerDisplayNames, stableJson, summarizeAnywhereUsage, tokensAnywhereOrigin, tokensAnywhereOverride,
+  providerDisplayNames, sanitizeAvatarUrl, stableJson, summarizeAnywhereUsage, tokensAnywhereOrigin, tokensAnywhereOverride,
   type PiAiRoute,
 } from '../src/account.ts'
 import {
@@ -741,6 +743,7 @@ function services(schema?: unknown) {
     opensLoginInWindow: true,
     seal: vi.fn(async (value: string): Promise<string | undefined> => `sealed:${value}`),
     open: vi.fn(async (value: string): Promise<string | undefined> => value.replace(/^sealed:/, '')),
+    reportSignInOutcome: vi.fn(),
     dispose: vi.fn(),
   }
   return {
@@ -773,8 +776,14 @@ function fakeTokens(expectedOrigin = ORIGIN) {
     providers: undefined as { id: string; name: string }[] | undefined,
     /** The account's display preferences; undefined answers 404, as a Tokens Anywhere without them would. */
     preferences: { localCurrency: true } as Record<string, unknown> | undefined,
+    /** What `GET /api/v1/me` reports for the signed-in user. */
+    me: { id: '7', displayName: 'Ada', email: 'ada@example.com', loginName: '' } as Record<string, unknown>,
+    /** Optional HTTP status returned by `/api/v1/me` to simulate transient failures. */
+    meStatus: 200,
     /** Available balance answered by `GET /api/v1/balance`. */
     balance: '19.500000',
+    /** Bonus credit balance answered by `GET /api/v1/balance`. */
+    bonus: '0.000000',
     /** Optional HTTP status returned by `/v1/models` to simulate transient failures. */
     modelsStatus: 200,
     usageQueries: [] as URLSearchParams[], calls: [] as string[],
@@ -837,8 +846,11 @@ function fakeTokens(expectedOrigin = ORIGIN) {
     if (path === '/api/v1/exchange-rates') return json({ date: '2026-11-06', rates: { CNY: 7.1, JPY: 152 } })
     const bearer = headers.get('authorization')?.replace(/^Bearer /, '') ?? ''
     if (!server.access.has(bearer)) return json({ error: { code: 'unauthenticated' } }, 401)
-    if (path === '/api/v1/me') return json({ id: '7', displayName: 'Ada', email: 'ada@example.com', loginName: '' })
-    if (path === '/api/v1/balance') return json({ balance: '20.000000', held: '0.500000', available: server.balance, bonus: '0.000000', topupPayRate: 10000 })
+    if (path === '/api/v1/me') {
+      if (server.meStatus !== 200) return json({ error: { code: 'server_error' } }, server.meStatus)
+      return json(server.me)
+    }
+    if (path === '/api/v1/balance') return json({ balance: '20.000000', held: '0.500000', available: server.balance, bonus: server.bonus, topupPayRate: 10000 })
     if (path === '/api/v1/me/preferences') return server.preferences === undefined ? json({ error: { code: 'not_found' } }, 404) : json(server.preferences)
     if (path === '/api/v1/keys/42/rotate') {
       server.keySecret = `sk-rotated-${String(++counter)}`
@@ -1482,20 +1494,24 @@ describe('Anywhere account', () => {
     try {
       await signIn(account, server)
       await vi.waitFor(async () => { expect((await account.snapshot()).balance?.available).toBe('19.500000') })
+      expect((await account.snapshot()).balance?.bonus).toBe('0.000000')
       fake.settings.mutate.mockClear()
 
-      // Balance changes on the server right after a top-up.
+      // Balance changes on the server right after a top-up or bonus grant.
       server.balance = '50.000000'
+      server.bonus = '5.000000'
       server.models = { ...server.models, chat: [...server.models.chat, 'mystery-model'] }
 
       // Focus within 5s cooldown skips re-fetching balance.
       now += 2_000
       await account.onStateRequest(new URLSearchParams('focus=1'))
       expect((await account.snapshot()).balance?.available).toBe('19.500000')
+      expect((await account.snapshot()).balance?.bonus).toBe('0.000000')
 
       // Explicit balance refresh bypasses even the 5s cooldown and updates immediately.
       await account.onStateRequest(new URLSearchParams('refresh=balance'))
       expect((await account.snapshot()).balance?.available).toBe('50.000000')
+      expect((await account.snapshot()).balance?.bonus).toBe('5.000000')
       expect(fake.settings.mutate).not.toHaveBeenCalled()
 
       // Focus after 5s cooldown (still well under the 30s idle balance TTL) forces a fresh balance read.
@@ -1513,6 +1529,148 @@ describe('Anywhere account', () => {
     } finally {
       Date.now = realNow
       vi.restoreAllMocks()
+      account.dispose()
+    }
+  })
+
+  it('sanitizes avatar URLs to clean HTTP(S) addresses without credentials or control characters', () => {
+    expect(sanitizeAvatarUrl('https://account.agents-anywhere.com/api/v1/avatars/usr_1?v=abc'))
+      .toBe('https://account.agents-anywhere.com/api/v1/avatars/usr_1?v=abc')
+    expect(sanitizeAvatarUrl('  http://localhost:8000/avatar.png  ')).toBe('http://localhost:8000/avatar.png')
+    expect(sanitizeAvatarUrl('javascript:alert(1)')).toBeUndefined()
+    expect(sanitizeAvatarUrl('data:image/png;base64,AAAA')).toBeUndefined()
+    expect(sanitizeAvatarUrl('/api/v1/avatars/usr_1')).toBeUndefined()
+    expect(sanitizeAvatarUrl('https://user:pass@example.com/a.png')).toBeUndefined()
+    expect(sanitizeAvatarUrl('https://example.com/a b.png')).toBeUndefined()
+    expect(sanitizeAvatarUrl(`https://example.com/${'a'.repeat(2048)}`)).toBeUndefined()
+    expect(sanitizeAvatarUrl('')).toBeUndefined()
+    expect(sanitizeAvatarUrl(null)).toBeUndefined()
+    expect(sanitizeAvatarUrl(undefined)).toBeUndefined()
+  })
+
+  it('syncs avatar and profile changes on sign-in, restart, focus, explicit refresh, and background TTL without redundant writes', async () => {
+    const server = fakeTokens()
+    server.me = {
+      id: '7', displayName: 'Ada', email: 'ada@example.com', loginName: '',
+      avatarUrl: 'https://account.agents-anywhere.com/api/v1/avatars/7?v=1',
+    }
+    const fake = services()
+    const account = newAccount(fake)
+    const realNow = Date.now
+    let now = 1_700_000_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      await signIn(account, server)
+      expect((await account.snapshot()).account).toMatchObject({
+        displayName: 'Ada', email: 'ada@example.com',
+        avatarUrl: 'https://account.agents-anywhere.com/api/v1/avatars/7?v=1',
+      })
+      fake.credentials.modifyRecord.mockClear()
+
+      // Remote avatar and display name change on Agents Anywhere / Tokens Anywhere.
+      server.me = {
+        id: '7', displayName: 'Ada Lovelace', email: 'ada@example.com', loginName: '',
+        avatarUrl: 'https://account.agents-anywhere.com/api/v1/avatars/7?v=2',
+      }
+
+      // Focus within 5s cooldown skips re-fetching /api/v1/me.
+      now += 2_000
+      await account.onStateRequest(new URLSearchParams('focus=1'))
+      expect((await account.snapshot()).account?.avatarUrl).toBe('https://account.agents-anywhere.com/api/v1/avatars/7?v=1')
+
+      // Explicit balance refresh bypasses the 5s cooldown and syncs the updated avatar immediately.
+      await account.onStateRequest(new URLSearchParams('refresh=balance'))
+      expect((await account.snapshot()).account).toMatchObject({
+        displayName: 'Ada Lovelace',
+        avatarUrl: 'https://account.agents-anywhere.com/api/v1/avatars/7?v=2',
+      })
+      expect(fake.credentials.modifyRecord).toHaveBeenCalledTimes(1)
+
+      // A repeated refresh with unchanged profile writes nothing to credentials.
+      fake.credentials.modifyRecord.mockClear()
+      await account.onStateRequest(new URLSearchParams('refresh=balance'))
+      expect(fake.credentials.modifyRecord).not.toHaveBeenCalled()
+
+      // Focus after 5s cooldown picks up a cleared avatar (null -> omitted).
+      server.me = { id: '7', displayName: 'Ada Lovelace', email: 'ada@example.com', loginName: '', avatarUrl: null }
+      now += 6_000
+      await account.onStateRequest(new URLSearchParams('focus=1'))
+      expect((await account.snapshot()).account?.avatarUrl).toBeUndefined()
+
+      // Transient /api/v1/me error preserves existing profile and recovers on next explicit refresh.
+      server.me = {
+        id: '7', displayName: 'Ada Lovelace', email: 'ada@example.com', loginName: '',
+        avatarUrl: 'https://account.agents-anywhere.com/api/v1/avatars/7?v=3',
+      }
+      server.meStatus = 500
+      now += 6_000
+      await account.onStateRequest(new URLSearchParams('focus=1'))
+      expect((await account.snapshot()).account?.avatarUrl).toBeUndefined()
+      server.meStatus = 200
+      await account.onStateRequest(new URLSearchParams('refresh=balance'))
+      expect((await account.snapshot()).account?.avatarUrl).toBe('https://account.agents-anywhere.com/api/v1/avatars/7?v=3')
+
+      // Passive snapshot polling after 30s TTL syncs remote avatar updates in the background.
+      server.me = {
+        id: '7', displayName: 'Ada Lovelace', email: 'ada@example.com', loginName: '',
+        avatarUrl: 'https://account.agents-anywhere.com/api/v1/avatars/7?v=4',
+      }
+      now += 31_000
+      await account.snapshot()
+      await vi.waitFor(async () => {
+        expect((await account.snapshot()).account?.avatarUrl).toBe('https://account.agents-anywhere.com/api/v1/avatars/7?v=4')
+      })
+
+      // Explicit full refresh also pulls latest avatar.
+      server.me = {
+        id: '7', displayName: 'Ada Lovelace', email: 'ada@example.com', loginName: '',
+        avatarUrl: 'https://account.agents-anywhere.com/api/v1/avatars/7?v=5',
+      }
+      await account.refresh()
+      expect((await account.snapshot()).account?.avatarUrl).toBe('https://account.agents-anywhere.com/api/v1/avatars/7?v=5')
+    } finally {
+      Date.now = realNow
+      vi.restoreAllMocks()
+      account.dispose()
+    }
+  })
+
+  it('backfills avatarUrl on startup for an existing stored account record without avatarUrl', async () => {
+    const server = fakeTokens()
+    const fake = services()
+    const first = newAccount(fake)
+    try {
+      await signIn(first, server)
+      expect((await first.snapshot()).account?.avatarUrl).toBeUndefined()
+    } finally {
+      first.dispose()
+    }
+
+    // Stored record predates avatarUrl; after restart, start() syncs /api/v1/me automatically.
+    server.me = {
+      id: '7', displayName: 'Ada', email: 'ada@example.com', loginName: '',
+      avatarUrl: 'https://account.agents-anywhere.com/api/v1/avatars/7?v=restored',
+    }
+    const reopened = newAccount(fake)
+    try {
+      await reopened.start()
+      await vi.waitFor(async () => {
+        expect((await reopened.snapshot()).account?.avatarUrl).toBe('https://account.agents-anywhere.com/api/v1/avatars/7?v=restored')
+      })
+    } finally {
+      reopened.dispose()
+    }
+  })
+
+  it('ignores unsafe avatar URLs returned by /api/v1/me', async () => {
+    const server = fakeTokens()
+    server.me = { id: '7', displayName: 'Ada', email: 'ada@example.com', loginName: '', avatarUrl: 'javascript:alert(1)' }
+    const fake = services()
+    const account = newAccount(fake)
+    try {
+      await signIn(account, server)
+      expect((await account.snapshot()).account?.avatarUrl).toBeUndefined()
+    } finally {
       account.dispose()
     }
   })
@@ -1639,6 +1797,57 @@ describe('Anywhere account', () => {
       expect(reply).toMatchObject({ status: 302, location: `${customOrigin}/oauth/done/` })
       expect((await account.snapshot()).origin).toBe(customOrigin)
       expect(fake.providers['tokens-anywhere-deepseek']).toMatchObject({ baseURL: `${customOrigin}/v1` })
+    } finally {
+      account.dispose()
+    }
+  })
+
+  it('appends allowlisted attribution params only for production sites and reports sign-in outcomes with cross-site origins', async () => {
+    const cnServer = fakeTokens(TOKENS_ANYWHERE_CN_ORIGIN)
+    cnServer.status = { currency: 'CNY', providers: ['deepseek'] }
+    cnServer.models = { chat: ['deepseek-v4-pro'], anthropic: [] }
+    const fake = services()
+    const account = new AnywhereAccount(fake.credentials as never, fake.settings as never, fake.shell as never, TOKENS_ANYWHERE_ORIGIN)
+    try {
+      await account.start()
+      const prodAttempt = await account.begin('global', undefined, {
+        ta_attempt_id: 'att-42',
+        ta_batch: '202612_batch1',
+        ta_group: 'grp_modal_5cny',
+        ta_bonus_sig: 'v1.payload.sig',
+        utm_source: 'dsh_desktop',
+        client_id: 'must-not-override',
+        evil_param: 'must-be-dropped',
+      })
+      const prodUrl = new URL(prodAttempt.authorizeUrl)
+      expect(prodUrl.searchParams.get('client_id')).toBe('dsh')
+      expect(prodUrl.searchParams.get('ta_attempt_id')).toBe('att-42')
+      expect(prodUrl.searchParams.get('ta_batch')).toBe('202612_batch1')
+      expect(prodUrl.searchParams.get('ta_bonus_sig')).toBe('v1.payload.sig')
+      expect(prodUrl.searchParams.get('utm_source')).toBe('dsh_desktop')
+      expect(prodUrl.searchParams.has('evil_param')).toBe(false)
+
+      // Complete sign-in after cross-site switch global -> cn and verify outcome callback
+      cnServer.challenge = prodUrl.searchParams.get('code_challenge') ?? ''
+      cnServer.redirectUri = prodUrl.searchParams.get('redirect_uri') ?? ''
+      await get(`${cnServer.redirectUri}?code=the-code&iss=${encodeURIComponent(TOKENS_ANYWHERE_CN_ORIGIN)}&state=${prodUrl.searchParams.get('state')}`)
+      expect(fake.shell.reportSignInOutcome).toHaveBeenCalledWith({
+        attemptId: 'att-42',
+        initialOrigin: TOKENS_ANYWHERE_ORIGIN,
+        finalOrigin: TOKENS_ANYWHERE_CN_ORIGIN,
+        status: 'succeeded',
+      })
+
+      // Custom origin never receives attribution params
+      await account.signOut()
+      const customAttempt = await account.begin(undefined, 'https://custom.tokens.example', {
+        ta_batch: '202612_batch1',
+        ta_bonus_sig: 'v1.should.not.leak',
+      })
+      const customUrl = new URL(customAttempt.authorizeUrl)
+      expect(customUrl.origin).toBe('https://custom.tokens.example')
+      expect(customUrl.searchParams.has('ta_batch')).toBe(false)
+      expect(customUrl.searchParams.has('ta_bonus_sig')).toBe(false)
     } finally {
       account.dispose()
     }

@@ -26,14 +26,36 @@ interface AccountFace {
   placement: AnywherePlacement
 }
 
-/** The Tokens Anywhere `>_` glyph, sized by its owner: the settings navigation and the left sidebar both draw it. */
-export function AnywhereAccountGlyph({ size }: { size: number; active: boolean }) {
+function renderAnywhereGlyph(size: number, strokeWidth: number) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M3.4 4.1L7.0 7.45L3.4 10.8" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
-      <rect x="6.0" y="11.6" width="7.2" height="1.65" rx="0.8" fill="currentColor" />
+      <path
+        d="M2.75 3.5L7 7.5L2.75 11.5"
+        stroke="currentColor"
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+      />
+      <path
+        d="M6.25 12.5H13.25"
+        stroke="currentColor"
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        vectorEffect="non-scaling-stroke"
+      />
     </svg>
   )
+}
+
+/** The Tokens Anywhere `>_` glyph for the left sidebar, matching DSH's regular (1px) stroke weight. */
+export function AnywhereAccountGlyph({ size }: { size: number; active: boolean }) {
+  return renderAnywhereGlyph(size, 1)
+}
+
+/** The Tokens Anywhere `>_` glyph for Settings navigation, matching DSH's medium (1.3px) stroke weight. */
+export function AnywhereSettingsGlyph({ size }: { size: number; active: boolean }) {
+  return renderAnywhereGlyph(size, 1.3)
 }
 
 /** The account page in the main column, as the left sidebar entry opens it, in the frame of the official entry pages. */

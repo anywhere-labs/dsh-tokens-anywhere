@@ -97,6 +97,26 @@ export function isProductionTokensOrigin(origin: string): boolean {
  */
 export const TOKENS_ANYWHERE_URL_VARIABLE = 'DSH_NEXT_TOKENS_ANYWHERE_URL'
 
+/** Maximum accepted length for a profile picture URL, aligned with Tokens Anywhere and Agents Anywhere. */
+export const MAX_AVATAR_URL_LENGTH = 2_048
+
+/**
+ * Accept only clean HTTP(S) avatar URLs with no embedded credentials, whitespace or control characters.
+ * Returns undefined for empty, relative, non-HTTP(S) or malformed values so the UI falls back to its default icon.
+ */
+export function sanitizeAvatarUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (trimmed === '' || trimmed.length > MAX_AVATAR_URL_LENGTH || /[\s\u0000-\u001f\u007f]/u.test(trimmed)) return undefined
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.username !== '' || parsed.password !== '') return undefined
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? trimmed : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Normalized development override origin when `override` is HTTPS or HTTP on this computer; undefined otherwise.
  * Tokens and the key travel to this origin, so nothing else is accepted.
@@ -340,6 +360,8 @@ export interface AnywhereAccountSnapshot {
   readonly account?: {
     readonly displayName: string
     readonly email: string
+    /** Sanitized HTTP(S) profile picture URL synced from Tokens Anywhere, if set. */
+    readonly avatarUrl?: string
     readonly keyPrefix: string
     readonly connectedAt: string
     /** No usable refresh token: the models keep working; the balance and usage need a new sign-in. */
@@ -351,6 +373,8 @@ export interface AnywhereAccountSnapshot {
     /** In the site's currency with six decimals, as are all of the page's amounts. */
     readonly available: string
     readonly held: string
+    /** Promotional or trial credit balance in the site's currency, with six decimals. */
+    readonly bonus?: string
     readonly checkedAt: string
   }
   /** Why the balance could not be read, while the account stays signed in. */

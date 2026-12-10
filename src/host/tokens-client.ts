@@ -4,7 +4,7 @@
  * reaches. Every request carries a code, a token or a key, so none follows a redirect and none is ever logged.
  */
 import {
-  conversationProviders, defaultPricedModels, providerDisplayNames,
+  conversationProviders, defaultPricedModels, providerDisplayNames, sanitizeAvatarUrl,
   type AnywhereErrorCode, type AnywhereProblem, type AnywhereSite, type TokensUsageRow,
 } from '../account.ts'
 
@@ -47,15 +47,33 @@ export interface TokenSet {
   readonly expiresAt: number
 }
 
+const ALLOWED_AUTHORIZE_PARAM_KEY = /^(?:ta|utm)_[a-z0-9_]{1,40}$/
+const MAX_AUTHORIZE_PARAM_LENGTH = 512
+const MAX_AUTHORIZE_EXTRA_PARAMS = 16
+
 /**
  * The authorize page an attempt opens.
  * @param origin - Tokens Anywhere.
  */
-export function tokensAuthorizeUrl(origin: string, attempt: { redirectUri: string; state: string; challenge: string }): string {
+export function tokensAuthorizeUrl(
+  origin: string,
+  attempt: { redirectUri: string; state: string; challenge: string; extraParams?: Readonly<Record<string, string>> },
+): string {
   const query = new URLSearchParams({
     response_type: 'code', client_id: TOKENS_CLIENT_ID, redirect_uri: attempt.redirectUri,
     code_challenge: attempt.challenge, code_challenge_method: 'S256', state: attempt.state, scope: 'user',
   })
+  if (attempt.extraParams !== undefined) {
+    let appended = 0
+    for (const [key, value] of Object.entries(attempt.extraParams)) {
+      if (appended >= MAX_AUTHORIZE_EXTRA_PARAMS) break
+      if (!ALLOWED_AUTHORIZE_PARAM_KEY.test(key)) continue
+      const trimmed = value.trim()
+      if (trimmed === '' || trimmed.length > MAX_AUTHORIZE_PARAM_LENGTH) continue
+      query.set(key, trimmed)
+      appended++
+    }
+  }
   return `${origin}/oauth/authorize/?${query.toString()}`
 }
 
@@ -174,6 +192,7 @@ export interface TokensUser {
   readonly displayName: string
   readonly email: string
   readonly loginName: string
+  readonly avatarUrl?: string
 }
 
 /** The grant's managed key with its secret. */
@@ -218,18 +237,25 @@ export class TokensApi {
 
   async me(signal: AbortSignal): Promise<TokensUser> {
     const { body } = await this.call('/api/v1/me', {}, signal)
-    const user = body as { displayName?: unknown; email?: unknown; loginName?: unknown } | undefined
+    const user = body as { displayName?: unknown; email?: unknown; loginName?: unknown; avatarUrl?: unknown; avatar?: unknown } | undefined
+    const rawAvatar = user !== undefined && 'avatarUrl' in user ? user.avatarUrl : user?.avatar
+    const avatarUrl = sanitizeAvatarUrl(rawAvatar)
     return {
       displayName: typeof user?.displayName === 'string' ? user.displayName : '',
       email: typeof user?.email === 'string' ? user.email : '',
       loginName: typeof user?.loginName === 'string' ? user.loginName : '',
+      ...(avatarUrl === undefined ? {} : { avatarUrl }),
     }
   }
 
-  async balance(signal: AbortSignal): Promise<{ available: string; held: string }> {
+  async balance(signal: AbortSignal): Promise<{ available: string; held: string; bonus: string }> {
     const { body } = await this.call('/api/v1/balance', {}, signal)
-    const value = body as { available?: unknown; held?: unknown } | undefined
-    return { available: String(value?.available ?? '0.000000'), held: String(value?.held ?? '0.000000') }
+    const value = body as { available?: unknown; held?: unknown; bonus?: unknown } | undefined
+    return {
+      available: String(value?.available ?? '0.000000'),
+      held: String(value?.held ?? '0.000000'),
+      bonus: String(value?.bonus ?? '0.000000'),
+    }
   }
 
   /** Whether the account shows money in its language's currency beside dollars, as set in the console; off unless it says so. Only the international site has it. */

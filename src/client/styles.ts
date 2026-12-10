@@ -136,9 +136,10 @@ const CSS = `
 .dshAnywhereIdentity { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px; }
 .dshAnywhereAvatar {
   display: flex; flex: none; align-items: center; justify-content: center;
-  width: 32px; height: 32px; border-radius: 50%;
+  width: 32px; height: 32px; border-radius: 50%; corner-shape: round; overflow: hidden;
   color: var(--dsw-alias-label-tertiary); background: var(--dsw-alias-bg-skeleton);
 }
+.dshAnywhereAvatarImg { display: block; width: 100%; height: 100%; border-radius: 50%; corner-shape: round; object-fit: cover; }
 .dshAnywhereIdentityCopy, .dshAnywhereRowCopy { display: flex; flex-direction: column; min-width: 0; }
 .dshAnywhereName { font-size: 14px; font-weight: 500; }
 .dshAnywhereSecondary { color: var(--dsw-alias-label-tertiary); }
