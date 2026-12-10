@@ -5,13 +5,14 @@
  * lead to what only this account has: its usage first, its models, and its settings on this computer (including where
  * the page shows besides Settings, and in which currency).
  */
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import {
-  Button, IconRefreshOutlineRegular, IconRightUpOutlineRegular, IconUserOutlineRegular, Input, SegmentedTabs, Tag, type SegmentedTab,
+  Button, IconCloseOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular, IconUserOutlineRegular, Modal,
+  SegmentedTabs, Tag, type SegmentedTab,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
-  AGENTS_ANYWHERE_ORIGIN, ANYWHERE_ACCOUNT_ROUTES, TOKENS_ANYWHERE_CN_ORIGIN, TOKENS_ANYWHERE_ORIGIN,
-  anywhereProviderFamily, compareFamilies, sanitizeAvatarUrl, tokensAnywhereOverride,
+  ANYWHERE_ACCOUNT_ROUTES, TOKENS_ANYWHERE_CN_ORIGIN, TOKENS_ANYWHERE_ORIGIN,
+  anywhereProviderFamily, compareFamilies, sanitizeAvatarUrl,
   type AnywhereAccountSnapshot, type AnywhereEdition, type AnywhereModelFamily, type AnywhereProblem, type AnywhereSite,
 } from '../account.ts'
 import { ToggleRow } from './controls.tsx'
@@ -30,7 +31,7 @@ const POLL_IDLE_MS = 15_000
 const FOREGROUND_THROTTLE_MS = 2_000
 
 /** Which control an action belongs to; only that control shows it is busy. */
-type Control = 'sign-in' | 'sign-in-cn' | 'sign-in-global' | 'sign-in-custom' | 'cancel' | 'sign-out'
+type Control = 'sign-in' | 'sign-in-cn' | 'sign-in-global' | 'cancel' | 'sign-out'
 
 const PENDING_PHASES: readonly string[] = ['waiting-browser', 'exchanging', 'configuring']
 
@@ -107,9 +108,7 @@ function SignedOut({ state, t, language, busy, run, signIn, notice }: {
   signIn: (control: Control, body?: object) => Promise<void>
   notice: AnywhereProblem | undefined
 }) {
-  const [customOpen, setCustomOpen] = useState(false)
-  const [customUrl, setCustomUrl] = useState('')
-  const [customError, setCustomError] = useState<string>()
+  const [sitePickerOpen, setSitePickerOpen] = useState(false)
   const attempt = state.attempt
   const pending = attempt !== undefined && PENDING_PHASES.includes(attempt.phase)
   const waiting = attempt?.phase === 'waiting-browser'
@@ -120,7 +119,6 @@ function SignedOut({ state, t, language, busy, run, signIn, notice }: {
   const multiEdition = state.editions !== undefined && state.editions.length > 0
   const tokensHref = `${multiEdition ? TOKENS_ANYWHERE_ORIGIN : state.origin}/`
   const tokensLink = <ExternalLink className="dshAnywhereInlineLink" href={tokensHref}>Tokens Anywhere</ExternalLink>
-  const agentsLink = <ExternalLink className="dshAnywhereInlineLink" href={AGENTS_ANYWHERE_ORIGIN}>Agents Anywhere</ExternalLink>
   const title = !pending ? (zh ? <>登录 {tokensLink}</> : <>Sign in to {tokensLink}</>)
     : waiting
       ? inWindow
@@ -135,51 +133,46 @@ function SignedOut({ state, t, language, busy, run, signIn, notice }: {
             ? t('请在浏览器中完成国际站登录', 'Finish signing in to the international site in your browser')
             : t('请在浏览器中完成登录', 'Finish signing in in your browser')
       : attempt.phase === 'exchanging' ? t('正在验证账号…', 'Checking your account…') : t('正在配置模型…', 'Setting up models…')
-  const opening = busy.has('sign-in') || busy.has('sign-in-cn') || busy.has('sign-in-global') || busy.has('sign-in-custom')
-  const submitCustom = (): void => {
-    const normalized = tokensAnywhereOverride(customUrl)
-    if (normalized === undefined) {
-      setCustomError(t('请输入有效的 HTTPS 地址（或本机 localhost / 127.0.0.1 HTTP 地址）。', 'Enter a valid HTTPS URL (or a local localhost / 127.0.0.1 HTTP URL).'))
-      return
-    }
-    setCustomError(undefined)
-    void signIn('sign-in-custom', { customOrigin: normalized })
+  const opening = busy.has('sign-in') || busy.has('sign-in-cn') || busy.has('sign-in-global')
+  useEffect(() => {
+    if (pending) setSitePickerOpen(false)
+  }, [pending])
+  const openSitePicker = (): void => {
+    setSitePickerOpen(true)
   }
-  const onCustomKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
-    if (event.nativeEvent.isComposing) return
-    if (event.key === 'Enter') { event.preventDefault(); submitCustom() }
-    if (event.key === 'Escape') { event.preventDefault(); setCustomOpen(false); setCustomError(undefined) }
+  const closeSitePicker = (): void => {
+    if (opening) return
+    setSitePickerOpen(false)
   }
+  const modalOpen = sitePickerOpen && !pending && multiEdition
+  const modalTitle = t('登录 Tokens Anywhere', 'Sign in to Tokens Anywhere')
   return (
     <>
       <div className="dshAnywhereCard dshAnywhereSignedOut">
         <div className="dshAnywhereSignedOutTitle">{title}</div>
-        <div className="dshAnywhereSignedOutDescription">{waiting
-          ? inWindow
-            ? t('窗口没有出现，或想用已登录的浏览器？可以在浏览器中打开。', 'No window, or prefer the browser you are signed in to? Open it there.')
-            : t('浏览器没有自动打开？可以点击下方按钮手动打开。', 'Browser didn\'t open automatically? Use the button below to open it.')
-          : zh
-            ? <>用 {agentsLink} 账号登录，即可直接使用下面这些模型，不需要填写 API Key。</>
-            : <>Sign in with your {agentsLink} account to use these models right away, with no API key to enter.</>}</div>
-        {failure !== undefined && <div className="dshAnywhereError" role="alert">{problemText(failure, t)}</div>}
+        {waiting && (
+          <div className="dshAnywhereSignedOutDescription">
+            {inWindow
+              ? t('窗口没有出现，或想用已登录的浏览器？可以在浏览器中打开。', 'No window, or prefer the browser you are signed in to? Open it there.')
+              : t('浏览器没有自动打开？可以点击下方按钮手动打开。', 'Browser didn\'t open automatically? Use the button below to open it.')}
+          </div>
+        )}
+        {failure !== undefined && !modalOpen && <div className="dshAnywhereError" role="alert">{problemText(failure, t)}</div>}
         <div className="dshAnywhereActions">
-          {!pending && (multiEdition ? (
-            state.editions!.map((edition) => {
-              const control: Control = edition === 'cn' ? 'sign-in-cn' : 'sign-in-global'
-              const label = edition === 'global' ? t('登录国际站', 'Sign in (International)') : t('登录中国站', 'Sign in (China)')
-              return (
-                <Button key={edition} variant={edition === 'global' ? 'primary' : 'outline'} className="dshAnywhereSignIn" disabled={opening}
-                  onClick={() => { setCustomError(undefined); void signIn(control, { edition }) }}>
-                  {busy.has(control) ? t('正在打开…', 'Opening…') : label}
-                </Button>
-              )
-            })
-          ) : (
-            <Button variant="primary" className="dshAnywhereSignIn" disabled={opening}
-              onClick={() => { void signIn('sign-in') }}>
+          {!pending && (
+            <Button
+              variant="primary"
+              className="dshAnywhereSignIn"
+              disabled={opening}
+              data-tokens-anywhere-sign-in=""
+              onClick={() => {
+                if (multiEdition) openSitePicker()
+                else void signIn('sign-in')
+              }}
+            >
               {busy.has('sign-in') ? t('正在打开…', 'Opening…') : t('登录', 'Sign in')}
             </Button>
-          ))}
+          )}
           {waiting && attempt.authorizeUrl !== undefined && (
             <ExternalLink className="dshAnywhereLinkButton" href={attempt.authorizeUrl}>{t('在浏览器中打开', 'Open in browser')}</ExternalLink>
           )}
@@ -190,32 +183,68 @@ function SignedOut({ state, t, language, busy, run, signIn, notice }: {
             </Button>
           )}
         </div>
-        {!pending && multiEdition && (
-          <>
-            <div className="dshAnywhereSiteNotice">
-              {t('中国站仅支持中国模型，面向中国大陆地区提供服务', 'The China site only supports China models and serves mainland China.')}
-            </div>
-            <div className="dshAnywhereCustomSection">
-              <button type="button" className="dshAnywhereCustomToggle" aria-expanded={customOpen} disabled={opening}
-                onClick={() => { setCustomOpen(open => !open); setCustomError(undefined) }}>
-                {t('使用自定义地址', 'Use custom URL')}
-              </button>
-              {customOpen && (
-                <div className="dshAnywhereCustomForm">
-                  <Input type="url" value={customUrl} disabled={opening} placeholder="https://tokens.example.com"
-                    aria-label={t('自定义 Tokens Anywhere 地址', 'Custom Tokens Anywhere URL')}
-                    onChange={(event) => { setCustomUrl(event.target.value); if (customError !== undefined) setCustomError(undefined) }}
-                    onKeyDown={onCustomKeyDown} />
-                  <Button variant="primary" size="sm" disabled={opening || customUrl.trim() === ''} onClick={submitCustom}>
-                    {busy.has('sign-in-custom') ? t('正在打开…', 'Opening…') : t('连接', 'Connect')}
-                  </Button>
-                </div>
-              )}
-              {customError !== undefined && <div className="dshAnywhereError dshAnywhereCustomError" role="alert">{customError}</div>}
-            </div>
-          </>
-        )}
       </div>
+
+      {multiEdition && (
+        <Modal
+          open={modalOpen}
+          onClose={closeSitePicker}
+          headless
+          backdropBlur={false}
+          title={modalTitle}
+          className="dshAnywhereLoginDialog"
+        >
+          <div className="dshAnywhereLoginModal" data-anywhere-login-ui="" data-tokens-anywhere-site-modal="">
+            <div className="dshAnywhereLoginHeader">
+              <h2 className="dshAnywhereLoginTitle">{modalTitle}</h2>
+              <button
+                type="button"
+                className="dshAnywhereLoginClose"
+                aria-label={t('关闭', 'Close')}
+                disabled={opening}
+                onClick={closeSitePicker}
+              >
+                <IconCloseOutlineRegular size={16} />
+              </button>
+            </div>
+
+            <div className="dshAnywhereLoginSites">
+              {state.editions!.map((edition) => {
+                const control: Control = edition === 'cn' ? 'sign-in-cn' : 'sign-in-global'
+                const isGlobal = edition === 'global'
+                const label = isGlobal
+                  ? t('国际版（中国大陆以外地区）', 'Global (Outside Mainland China)')
+                  : t('中国版（中国大陆地区）', 'China (Mainland China)')
+                const caption = isGlobal
+                  ? t('汇聚全球前沿模型', 'Frontier global models')
+                  : t('连接国内顶尖模型', 'Leading China models')
+                return (
+                  <button
+                    key={edition}
+                    type="button"
+                    className="dshAnywhereLoginSplitBtn"
+                    disabled={opening}
+                    data-tokens-anywhere-site={edition}
+                    onClick={() => { void signIn(control, { edition }) }}
+                  >
+                    <span className="dshAnywhereLoginSplitLabel">
+                      {busy.has(control) ? t('正在打开…', 'Opening…') : label}
+                    </span>
+                    <span className="dshAnywhereLoginSplitCaption" data-tokens-anywhere-site-caption={edition}>
+                      {caption}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+
+            {failure !== undefined && (
+              <p className="dshAnywhereLoginError" role="alert">{problemText(failure, t)}</p>
+            )}
+          </div>
+        </Modal>
+      )}
+
       <div className="dshAnywhereBalanceCard">
         {introRows(state.site, state.editions, t).map(([label, text], index) => (
           <div key={label}>

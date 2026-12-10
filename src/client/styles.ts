@@ -171,23 +171,182 @@ const CSS = `
   color: var(--dsw-alias-label-primary-foreground); background: var(--dsw-alias-button-primary-fill);
 }
 .dshAnywherePrimary:hover { background: var(--dsw-alias-button-primary-hover); }
-.dshAnywhereSignedOut { flex-direction: column; justify-content: center; gap: 8px; padding: 28px 16px; text-align: center; }
-.dshAnywhereSignedOut .dshAnywhereActions { justify-content: center; margin-top: 8px; }
-.dshAnywhereSignedOutTitle { font-size: 14px; }
+.dshAnywhereSignedOut { flex-direction: column; justify-content: center; gap: 12px; padding: 28px 16px; text-align: center; }
+.dshAnywhereSignedOut .dshAnywhereActions { justify-content: center; margin-top: 2px; }
+.dshAnywhereSignedOutTitle { font-size: 14px; font-weight: 500; }
 .dshAnywhereSignedOutDescription { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
-.dshAnywhereSignIn { min-width: 72px; }
-.dshAnywhereSiteNotice { margin-top: 4px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
-.dshAnywhereCustomSection { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; margin-top: 4px; }
-.dshAnywhereCustomToggle {
-  padding: 2px 6px; border: 0; border-radius: var(--dsw-radius-xs, 4px); background: transparent;
-  color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 12px; line-height: 18px;
-  text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+.dshAnywhereSignIn { min-width: 96px; }
+
+/* Anywhere UI split-capsule site-picker modal (equal-weight choices, invert on hover/focus/active). */
+.dshAnywhereLoginDialog[role="dialog"] {
+  width: min(calc(100vw - 32px), 520px);
+  padding: 0;
+  gap: 0;
+  overflow: visible;
+  border-radius: 26px;
+  corner-shape: round;
+  background: transparent;
+  box-shadow: none;
 }
-.dshAnywhereCustomToggle:hover:not(:disabled) { color: var(--dsw-alias-label-primary); }
-.dshAnywhereCustomToggle:disabled { cursor: default; opacity: .5; }
-.dshAnywhereCustomForm { display: flex; align-items: center; gap: 8px; width: min(100%, 380px); }
-.dshAnywhereCustomForm > :first-child { flex: 1; min-width: 0; }
-.dshAnywhereCustomError { width: min(100%, 380px); text-align: left; }
+[data-anywhere-login-ui] {
+  --au-font-sans: "HarmonyOS Sans SC", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --au-font-display: "HarmonyOS Sans SC", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --au-background: oklch(1 0 0);
+  --au-foreground: oklch(0.145 0 0);
+  --au-popover: oklch(1 0 0);
+  --au-popover-foreground: oklch(0.145 0 0);
+  --au-muted: #ececec;
+  --au-muted-foreground: #666666;
+  --au-surface-raised: #f3f3f3;
+  --au-destructive: oklch(0.55 0.245 27.325);
+  --au-border: rgb(0 0 0 / 8%);
+  --au-border-strong: rgb(0 0 0 / 16%);
+  --au-ring: oklch(0.708 0 0);
+  --au-dialog-ring: rgb(0 0 0 / 6%);
+  font-family: var(--au-font-sans);
+  color: var(--au-popover-foreground);
+  -webkit-font-smoothing: antialiased;
+}
+[data-anywhere-login-ui],
+[data-anywhere-login-ui] *,
+[data-anywhere-login-ui] *::before,
+[data-anywhere-login-ui] *::after {
+  corner-shape: round;
+}
+body[data-ds-dark-theme] [data-anywhere-login-ui],
+.dark [data-anywhere-login-ui] {
+  --au-background: #000000;
+  --au-foreground: #ffffff;
+  --au-popover: #191919;
+  --au-popover-foreground: #ffffff;
+  --au-muted: #242424;
+  --au-muted-foreground: #929292;
+  --au-surface-raised: #242424;
+  --au-destructive: oklch(0.704 0.191 22.216);
+  --au-border: rgb(255 255 255 / 10%);
+  --au-border-strong: rgb(255 255 255 / 18%);
+  --au-ring: #929292;
+  --au-dialog-ring: rgb(255 255 255 / 10%);
+}
+.dshAnywhereLoginModal {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  padding: 26px 28px 28px;
+  border-radius: 26px;
+  background: var(--au-popover);
+  color: var(--au-popover-foreground);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 18%), 0 0 0 1px var(--au-dialog-ring);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.dshAnywhereLoginHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dshAnywhereLoginTitle {
+  margin: 0;
+  font-family: var(--au-font-display);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--au-foreground);
+}
+.dshAnywhereLoginClose {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-right: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--au-muted-foreground);
+  cursor: pointer;
+  outline: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.dshAnywhereLoginClose:hover:not(:disabled) {
+  background: var(--au-muted);
+  color: var(--au-foreground);
+}
+.dshAnywhereLoginClose:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--au-ring) 45%, transparent);
+}
+.dshAnywhereLoginClose:disabled { opacity: .5; cursor: default; }
+.dshAnywhereLoginSites {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.dshAnywhereLoginSplitBtn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  height: 48px;
+  padding: 0 20px;
+  border: 1px solid var(--au-border-strong);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--au-foreground);
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease, transform 80ms ease;
+}
+.dshAnywhereLoginSplitBtn:hover:not(:disabled),
+.dshAnywhereLoginSplitBtn:focus-visible:not(:disabled),
+.dshAnywhereLoginSplitBtn:active:not(:disabled) {
+  background: var(--au-foreground);
+  border-color: var(--au-foreground);
+  color: var(--au-background);
+}
+.dshAnywhereLoginSplitBtn:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--au-ring) 45%, transparent);
+}
+.dshAnywhereLoginSplitBtn:active:not(:disabled) { transform: translateY(1px); }
+.dshAnywhereLoginSplitBtn:disabled { pointer-events: none; opacity: .5; }
+.dshAnywhereLoginSplitLabel {
+  flex: none;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+.dshAnywhereLoginSplitCaption {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.3;
+  color: var(--au-muted-foreground);
+  transition: color 140ms ease;
+}
+.dshAnywhereLoginSplitBtn:hover:not(:disabled) .dshAnywhereLoginSplitCaption,
+.dshAnywhereLoginSplitBtn:focus-visible:not(:disabled) .dshAnywhereLoginSplitCaption,
+.dshAnywhereLoginSplitBtn:active:not(:disabled) .dshAnywhereLoginSplitCaption {
+  color: color-mix(in srgb, var(--au-background) 70%, transparent);
+}
+.dshAnywhereLoginError {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--au-destructive);
+}
 .dshAnywhereAmountColumn { display: flex; flex-direction: column; align-items: flex-end; }
 .dshAnywhereAmount { font-size: 18px; font-weight: 510; line-height: 28px; }
 
