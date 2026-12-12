@@ -6,22 +6,27 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import {
-  ANYWHERE_API_KEY_REF, ANYWHERE_ROUTE_IDS, TOKENS_ANYWHERE_CN_ORIGIN, TOKENS_ANYWHERE_ORIGIN, anywhereFamilyName,
-  anywhereProviderFamily, anywhereRoutes, beijingDates, commonThinkingLevel, conversationProviders, defaultPricedModels,
-  diffAnywhereModels, geminiHasBothFormats, isAnywhereRoute, nonChatModelIds, offeredAnywhereModels, planAnywhereModels,
-  providerDisplayNames, sanitizeAvatarUrl, stableJson, summarizeAnywhereUsage, tokensAnywhereOrigin, tokensAnywhereOverride,
-  type PiAiRoute,
+  ANYWHERE_ACCOUNT_ROUTES, ANYWHERE_API_KEY_REF, ANYWHERE_ROUTE_IDS, TOKENS_ANYWHERE_CN_ORIGIN, TOKENS_ANYWHERE_ORIGIN,
+  anywhereFamilyName, anywhereProviderFamily, anywhereRoutes, beijingDates, commonThinkingLevel, conversationProviders,
+  defaultPricedModels, diffAnywhereModels, geminiHasBothFormats, isAnywhereRoute, landingPricedModels, nonChatModelIds,
+  offeredAnywhereModels, planAnywhereModels, providerDisplayNames, sanitizeAvatarUrl, stableJson, summarizeAnywhereUsage,
+  tokensAnywhereOrigin, tokensAnywhereOverride, type AnywherePlacementState, type PiAiRoute,
 } from '../src/account.ts'
+import { apply as applyClient } from '../src/client/index.ts'
+import { formatLandingUnitPrice } from '../src/client/landing-pricing.tsx'
 import {
-  anywherePlacement, formatAmount, formatCount, formatMoney, formatTokenLimit, formatYuanOf, modelsUpdateText,
-  moneyFormat, usageTicks,
+  ANYWHERE_PLACEMENT_CHANGED_EVENT, anywherePlacement, formatAmount, formatCount, formatMoney, formatTokenLimit,
+  formatYuanOf, isAnywherePlacementState, modelsUpdateText, moneyFormat, usageTicks,
 } from '../src/client/shared.ts'
 import {
-  AnywhereAccount, LoopbackCallback, openProfileConfiguration, type CallbackResult, type CurrencyChoice, type LocalFiles,
+  AnywhereAccount, LoopbackCallback, installAnywhereAccount, openProfileConfiguration, type CallbackResult,
+  type CurrencyChoice, type LocalFiles, type SidebarPlacement,
 } from '../src/host/account.ts'
 import { piAiSupportsGeminiXhigh } from '../src/host/models.ts'
+import { AnywhereSettings, installAnywherePlacement, type SettingsConfig } from '../src/host/settings.ts'
 import { AnywhereShell } from '../src/host/shell.ts'
 import { TOKENS_ANYWHERE_PACKAGE, installUninstallCleanup } from '../src/host/uninstall.ts'
+import { Config as PluginConfig } from '../src/index.ts'
 
 afterEach(() => { vi.unstubAllGlobals() })
 
@@ -870,8 +875,13 @@ function fakeTokens(expectedOrigin = ORIGIN) {
   return server
 }
 
-function newAccount(fake: ReturnType<typeof services>, local?: LocalFiles, currency?: CurrencyChoice) {
-  return new AnywhereAccount(fake.credentials as never, fake.settings as never, fake.shell as never, ORIGIN, local, currency)
+function newAccount(
+  fake: ReturnType<typeof services>,
+  local?: LocalFiles,
+  currency?: CurrencyChoice,
+  sidebarPlacement?: SidebarPlacement,
+) {
+  return new AnywhereAccount(fake.credentials as never, fake.settings as never, fake.shell as never, ORIGIN, local, currency, true, sidebarPlacement)
 }
 
 /** The page's own choice of local currency, saved as the configuration editor would. */
@@ -2440,6 +2450,529 @@ describe('Placement store', () => {
     expect(placement.getSnapshot()).toEqual({ sidebar: true, conversation: false, writable: true })
     expect(notified).toHaveBeenCalledOnce()
   })
+
+  it('publishes valid states immediately, deduplicates identical snapshots, and validates CustomEvent payloads', () => {
+    expect(isAnywherePlacementState({ sidebar: false, conversation: false, writable: true, sidebarPreference: 'auto' })).toBe(true)
+    expect(isAnywherePlacementState({ sidebar: true, conversation: false, writable: true })).toBe(true)
+    expect(isAnywherePlacementState({ sidebar: true, conversation: false, writable: true, sidebarPreference: 'invalid' })).toBe(false)
+    expect(isAnywherePlacementState({ sidebar: true })).toBe(false)
+    expect(isAnywherePlacementState(null)).toBe(false)
+
+    const placement = anywherePlacement()
+    const notified = vi.fn()
+    placement.subscribe(notified)
+
+    const state: AnywherePlacementState = { sidebar: false, conversation: false, writable: true, sidebarPreference: 'auto' }
+    placement.publish(state)
+    expect(placement.getSnapshot()).toEqual(state)
+    expect(notified).toHaveBeenCalledTimes(1)
+
+    // Publishing an equivalent state does not spuriously re-notify subscribers.
+    placement.publish({ ...state })
+    expect(notified).toHaveBeenCalledTimes(1)
+
+    placement.publish({ sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown' })
+    expect(placement.getSnapshot()).toEqual({ sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown' })
+    expect(notified).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores stale in-flight load answers superseded by publish and reruns when invalidated mid-flight', async () => {
+    let resolveFirst: ((value: Response) => void) | undefined
+    let call = 0
+    vi.stubGlobal('fetch', vi.fn(() => {
+      call += 1
+      if (call === 1) {
+        return new Promise<Response>((resolve) => { resolveFirst = resolve })
+      }
+      return Promise.resolve(new Response(JSON.stringify({
+        result: { sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown' },
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    }))
+
+    const placement = anywherePlacement()
+    const firstLoad = placement.load()
+    // Newer state arrives while the initial GET is still in flight.
+    placement.publish({ sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown' })
+    resolveFirst!(new Response(JSON.stringify({
+      result: { sidebar: false, conversation: false, writable: true, sidebarPreference: 'auto' },
+    }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    await firstLoad
+    // The stale GET must not overwrite the newer published state.
+    expect(placement.getSnapshot()).toEqual({ sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown' })
+
+    // A second load requested while a load is already in flight triggers a rerun after it finishes.
+    call = 0
+    resolveFirst = undefined
+    const secondLoad = placement.load()
+    const rerunLoad = placement.load()
+    expect(rerunLoad).toBe(secondLoad)
+    resolveFirst!(new Response(JSON.stringify({
+      result: { sidebar: false, conversation: false, writable: true, sidebarPreference: 'auto' },
+    }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    await secondLoad
+    expect(call).toBe(2)
+    expect(placement.getSnapshot()).toEqual({ sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown' })
+  })
+})
+
+describe('Sidebar tri-state visibility, migration, and real-time sync', () => {
+  /** In-memory volatile SettingsConfig backed by a fake ConfigEditor. */
+  function createSettingsHarness(initial: {
+    sidebar?: boolean
+    conversation?: boolean
+    writable?: boolean
+  } = {}) {
+    let raw: Record<string, unknown> = {
+      ...(initial.sidebar === undefined ? {} : { sidebar: initial.sidebar }),
+      ...(initial.conversation === undefined ? {} : { conversation: initial.conversation }),
+    }
+    const volatile = <T>(read: () => T) => ({ get: read }) as never
+    const config: SettingsConfig = {
+      sidebar: volatile(() => raw.sidebar as boolean | undefined),
+      conversation: volatile(() => (raw.conversation as boolean | undefined) ?? false),
+      storeKey: volatile(() => (raw.storeKey as boolean | undefined) ?? true),
+      writeModels: volatile(() => (raw.writeModels as boolean | undefined) ?? true),
+      geminiNative: volatile(() => (raw.geminiNative as boolean | undefined) ?? false),
+      localCurrency: volatile(() => raw.localCurrency as boolean | undefined),
+    }
+    const edit = vi.fn(async (_entry: unknown, change: (current: Record<string, unknown>) => Record<string, unknown>) => {
+      raw = change({ ...raw })
+    })
+    const entry = { options: { id: 'tokens-anywhere' } }
+    const writable = initial.writable ?? true
+    const owner = {
+      fiber: { entry: writable ? entry : undefined },
+      get: (service: string) => (writable && service === 'configEditor' ? { edit } : undefined),
+    } as unknown as Context
+    const settings = new AnywhereSettings(owner, config)
+    return {
+      settings,
+      config,
+      edit,
+      entry,
+      get raw() { return raw },
+      set raw(next: Record<string, unknown>) { raw = next },
+    }
+  }
+
+  it('defaults sidebar to undefined in the Schemastery Config schema while preserving explicit booleans', () => {
+    const defaults = PluginConfig({})
+    expect(defaults.sidebar.get()).toBeUndefined()
+    expect(defaults.conversation.get()).toBe(false)
+    expect(defaults.storeKey.get()).toBe(true)
+    expect(defaults.writeModels.get()).toBe(true)
+    expect(defaults.geminiNative.get()).toBe(false)
+    expect(defaults.localCurrency.get()).toBeUndefined()
+
+    expect(PluginConfig({ sidebar: true }).sidebar.get()).toBe(true)
+    expect(PluginConfig({ sidebar: false }).sidebar.get()).toBe(false)
+  })
+
+  it('computes tri-state placement and enforces autoEnableSidebar semantics without overriding manual off', async () => {
+    // 1. Default unset (`undefined`): hidden while signed out, shown while signed in, preference = 'auto'.
+    const unset = createSettingsHarness()
+    expect(unset.settings.placement()).toEqual({ sidebar: false, conversation: false, writable: true, sidebarPreference: 'auto' })
+    expect(unset.settings.placement(false)).toEqual({ sidebar: false, conversation: false, writable: true, sidebarPreference: 'auto' })
+    expect(unset.settings.placement(true)).toEqual({ sidebar: true, conversation: false, writable: true, sidebarPreference: 'auto' })
+
+    // Concurrent autoEnableSidebar() calls only persist once and flip preference to 'shown'.
+    const [first, second] = await Promise.all([unset.settings.autoEnableSidebar(), unset.settings.autoEnableSidebar()])
+    expect([first, second]).toEqual([true, false])
+    expect(unset.edit).toHaveBeenCalledTimes(1)
+    expect(unset.raw.sidebar).toBe(true)
+    expect(unset.settings.placement(false)).toEqual({ sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown' })
+    expect(unset.settings.placement(true)).toEqual({ sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown' })
+
+    // Already true: no-op without saving.
+    unset.edit.mockClear()
+    await expect(unset.settings.autoEnableSidebar()).resolves.toBe(false)
+    expect(unset.edit).not.toHaveBeenCalled()
+
+    // 2. Explicitly hidden (`false`): always false, even when signed in, and never overridden by autoEnableSidebar().
+    const hidden = createSettingsHarness({ sidebar: false })
+    expect(hidden.settings.placement(false)).toEqual({ sidebar: false, conversation: false, writable: true, sidebarPreference: 'hidden' })
+    expect(hidden.settings.placement(true)).toEqual({ sidebar: false, conversation: false, writable: true, sidebarPreference: 'hidden' })
+    await expect(hidden.settings.autoEnableSidebar()).resolves.toBe(false)
+    expect(hidden.edit).not.toHaveBeenCalled()
+    expect(hidden.raw.sidebar).toBe(false)
+
+    // 3. Read-only (`!writable`): autoEnableSidebar() returns false cleanly without throwing.
+    const readonly = createSettingsHarness({ writable: false })
+    await expect(readonly.settings.autoEnableSidebar()).resolves.toBe(false)
+    expect(readonly.settings.placement(false)).toEqual({ sidebar: false, conversation: false, writable: false, sidebarPreference: 'auto' })
+    expect(readonly.settings.placement(true)).toEqual({ sidebar: true, conversation: false, writable: false, sidebarPreference: 'auto' })
+  })
+
+  it('serves tri-state GET and explicit/autoSidebar POST on /api/tokens-anywhere/placement', async () => {
+    const harness = createSettingsHarness()
+    let signedIn = false
+    const root = new Context()
+    let routeHandler: ((request: Request) => Promise<Response>) | undefined
+    root.provide('connection', {
+      fetch: {
+        register: (route: { path: string; fetch: (request: Request) => Promise<Response> }) => {
+          if (route.path === ANYWHERE_ACCOUNT_ROUTES.placement) routeHandler = route.fetch
+          return () => {}
+        },
+      },
+    } as never)
+    const fiber = root.plugin((ctx: Context) => {
+      installAnywherePlacement(ctx, harness.settings, async () => signedIn)
+    })
+    await fiber
+    try {
+      expect(routeHandler).toBeDefined()
+      const callRoute = async (method: 'GET' | 'POST', body?: object) => {
+        const res = await routeHandler!(new Request(`http://host.test${ANYWHERE_ACCOUNT_ROUTES.placement}`, {
+          method,
+          ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+        }))
+        return { status: res.status, json: await res.json() as { result: AnywherePlacementState; error?: unknown } }
+      }
+
+      // Default signed-out GET -> sidebar: false, sidebarPreference: 'auto'.
+      expect(await callRoute('GET')).toEqual({
+        status: 200,
+        json: { result: { sidebar: false, conversation: false, writable: true, sidebarPreference: 'auto' } },
+      })
+
+      // Signed-in GET with unset sidebar -> sidebar: true, sidebarPreference: 'auto'.
+      signedIn = true
+      expect(await callRoute('GET')).toEqual({
+        status: 200,
+        json: { result: { sidebar: true, conversation: false, writable: true, sidebarPreference: 'auto' } },
+      })
+
+      // POST { autoSidebar: true } enables and persists sidebar: true when undefined.
+      signedIn = false
+      expect(await callRoute('POST', { autoSidebar: true })).toEqual({
+        status: 200,
+        json: { result: { sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown' } },
+      })
+      expect(harness.edit).toHaveBeenCalledTimes(1)
+
+      // POST { autoSidebar: true } when already true is a no-op (does not save again).
+      harness.edit.mockClear()
+      expect(await callRoute('POST', { autoSidebar: true })).toEqual({
+        status: 200,
+        json: { result: { sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown' } },
+      })
+      expect(harness.edit).not.toHaveBeenCalled()
+
+      // Explicit POST { sidebar: false } hides sidebar.
+      expect(await callRoute('POST', { sidebar: false })).toEqual({
+        status: 200,
+        json: { result: { sidebar: false, conversation: false, writable: true, sidebarPreference: 'hidden' } },
+      })
+
+      // POST { autoSidebar: true } NEVER overrides explicit sidebar: false.
+      harness.edit.mockClear()
+      expect(await callRoute('POST', { autoSidebar: true })).toEqual({
+        status: 200,
+        json: { result: { sidebar: false, conversation: false, writable: true, sidebarPreference: 'hidden' } },
+      })
+      expect(harness.edit).not.toHaveBeenCalled()
+
+      // POST { autoSidebar: true, conversation: true } saves conversation while keeping sidebar: false.
+      expect(await callRoute('POST', { autoSidebar: true, conversation: true })).toEqual({
+        status: 200,
+        json: { result: { sidebar: false, conversation: true, writable: true, sidebarPreference: 'hidden' } },
+      })
+      expect(harness.edit).toHaveBeenCalledTimes(1)
+      expect(harness.raw).toEqual({ sidebar: false, conversation: true })
+    } finally {
+      await root.fiber.dispose()
+    }
+  })
+
+  it('auto-persists sidebar: true on sign-in before closing login, keeps it after sign-out, and never overrides manual sidebar: false', async () => {
+    // 1. Fresh sign-in with sidebar: undefined -> auto-persists sidebar: true before finish/closeLogin.
+    const server1 = fakeTokens()
+    const fake1 = services()
+    const harness1 = createSettingsHarness()
+    let sidebarAtCloseLogin: boolean | undefined
+    fake1.shell.closeLogin.mockImplementation(() => {
+      sidebarAtCloseLogin = harness1.settings.get('sidebar')
+    })
+    const account1 = newAccount(fake1, undefined, undefined, harness1.settings)
+    try {
+      expect(harness1.settings.placement(await account1.hasAccount())).toMatchObject({ sidebar: false, sidebarPreference: 'auto' })
+      await signIn(account1, server1)
+      expect(sidebarAtCloseLogin).toBe(true)
+      expect(harness1.raw.sidebar).toBe(true)
+      expect(harness1.settings.placement(await account1.hasAccount())).toMatchObject({ sidebar: true, sidebarPreference: 'shown' })
+
+      // Signing out afterwards keeps sidebar: true (no regression).
+      await account1.signOut()
+      expect(await account1.hasAccount()).toBe(false)
+      expect(harness1.settings.placement(await account1.hasAccount())).toMatchObject({ sidebar: true, sidebarPreference: 'shown' })
+    } finally {
+      account1.dispose()
+    }
+
+    // 2. Sign-in when user manually set sidebar: false -> keeps sidebar: false.
+    const server2 = fakeTokens()
+    const fake2 = services()
+    const harness2 = createSettingsHarness({ sidebar: false })
+    const account2 = newAccount(fake2, undefined, undefined, harness2.settings)
+    try {
+      await signIn(account2, server2)
+      expect((await account2.snapshot()).attempt?.phase).toBe('succeeded')
+      expect(harness2.edit).not.toHaveBeenCalled()
+      expect(harness2.raw.sidebar).toBe(false)
+      expect(harness2.settings.placement(await account2.hasAccount())).toMatchObject({ sidebar: false, sidebarPreference: 'hidden' })
+    } finally {
+      account2.dispose()
+    }
+
+    // 3. Sign-in still succeeds even if autoEnableSidebar rejects.
+    const server3 = fakeTokens()
+    const fake3 = services()
+    const failingSidebar: SidebarPlacement = { autoEnableSidebar: vi.fn(async () => { throw new Error('disk full') }) }
+    const account3 = newAccount(fake3, undefined, undefined, failingSidebar)
+    try {
+      await signIn(account3, server3)
+      expect((await account3.snapshot()).attempt?.phase).toBe('succeeded')
+      expect(await account3.hasAccount()).toBe(true)
+      expect(failingSidebar.autoEnableSidebar).toHaveBeenCalledOnce()
+    } finally {
+      account3.dispose()
+    }
+  })
+
+  it('migrates legacy signed-in users on startup so signing out later preserves their sidebar icon', async () => {
+    const server = fakeTokens()
+    const fake = services()
+    // Seed an existing signed-in account (as if created by an older version before tri-state sidebar).
+    const initial = newAccount(fake)
+    try {
+      await signIn(initial, server)
+      await vi.waitFor(() => { expect(server.calls).toContain('GET /api/v1/balance') })
+    } finally {
+      initial.dispose()
+    }
+
+    // Upgraded startup with sidebar: undefined -> immediately reports sidebar: true and persists sidebar: true.
+    const harness = createSettingsHarness()
+    const upgraded = newAccount(fake, undefined, undefined, harness.settings)
+    try {
+      expect(harness.settings.placement(await upgraded.hasAccount())).toEqual({
+        sidebar: true, conversation: false, writable: true, sidebarPreference: 'auto',
+      })
+      await upgraded.start()
+      await vi.waitFor(() => { expect(harness.raw.sidebar).toBe(true) })
+      expect(harness.settings.placement(true)).toEqual({
+        sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown',
+      })
+
+      // Signing out later keeps sidebar: true (never regresses!).
+      await upgraded.signOut()
+      expect(await upgraded.hasAccount()).toBe(false)
+      expect(harness.settings.placement(false)).toEqual({
+        sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown',
+      })
+    } finally {
+      upgraded.dispose()
+    }
+
+    // Startup with no stored account leaves sidebar: undefined untouched.
+    const signedOutHarness = createSettingsHarness()
+    const signedOutAccount = newAccount(fake, undefined, undefined, signedOutHarness.settings)
+    try {
+      await signedOutAccount.start()
+      expect(signedOutHarness.edit).not.toHaveBeenCalled()
+      expect(signedOutHarness.raw.sidebar).toBeUndefined()
+      expect(signedOutHarness.settings.placement(false)).toEqual({
+        sidebar: false, conversation: false, writable: true, sidebarPreference: 'auto',
+      })
+    } finally {
+      signedOutAccount.dispose()
+    }
+  })
+
+  it('wires installAnywhereAccount and installAnywherePlacement together and migrates when configEditor mounts late', async () => {
+    const fake = services()
+    fake.records.set(credentialKey('tokens-anywhere', 'account'), {
+      kind: 'grant',
+      payload: {
+        version: 3,
+        origin: ORIGIN,
+        user: { displayName: 'Ada', email: 'ada@example.com' },
+        key: { id: '42', prefix: 'sk-test' },
+        connectedAt: '2026-12-01T00:00:00.000Z',
+      },
+    })
+    let raw: Record<string, unknown> = {}
+    const volatile = <T>(read: () => T) => ({ get: read }) as never
+    const config: SettingsConfig = {
+      sidebar: volatile(() => raw.sidebar as boolean | undefined),
+      conversation: volatile(() => (raw.conversation as boolean | undefined) ?? false),
+      storeKey: volatile(() => true),
+      writeModels: volatile(() => true),
+      geminiNative: volatile(() => false),
+      localCurrency: volatile(() => undefined),
+    }
+    const edit = vi.fn(async (_entry: unknown, change: (current: Record<string, unknown>) => Record<string, unknown>) => {
+      raw = change({ ...raw })
+    })
+    let placementHandler: ((request: Request) => Promise<Response>) | undefined
+    const root = new Context()
+    root.provide('connection', {
+      fetch: {
+        register: (route: { path: string; fetch: (request: Request) => Promise<Response> }) => {
+          if (route.path === ANYWHERE_ACCOUNT_ROUTES.placement) placementHandler = route.fetch
+          return () => {}
+        },
+      },
+    } as never)
+    root.provide('credentials', fake.credentials as never)
+    root.provide('settings', fake.settings as never)
+
+    const fiber = root.plugin((ctx: Context) => {
+      Object.assign(ctx.fiber, { entry: { options: { id: 'tokens-anywhere' } } })
+      const settings = new AnywhereSettings(ctx, config)
+      const { isSignedIn } = installAnywhereAccount(ctx, settings)
+      installAnywherePlacement(ctx, settings, isSignedIn)
+    })
+    await fiber
+    try {
+      expect(placementHandler).toBeDefined()
+      // Even before configEditor mounts, GET /api/tokens-anywhere/placement reports sidebar: true for a signed-in user.
+      const beforeEditor = await (await placementHandler!(new Request(`http://host.test${ANYWHERE_ACCOUNT_ROUTES.placement}`))).json() as {
+        result: AnywherePlacementState
+      }
+      expect(beforeEditor.result).toEqual({ sidebar: true, conversation: false, writable: false, sidebarPreference: 'auto' })
+
+      // Once configEditor becomes available, the signed-in user's sidebar preference is persisted to true automatically.
+      root.provide('configEditor', { edit } as never)
+      await vi.waitFor(() => { expect(raw.sidebar).toBe(true) })
+      const afterEditor = await (await placementHandler!(new Request(`http://host.test${ANYWHERE_ACCOUNT_ROUTES.placement}`))).json() as {
+        result: AnywherePlacementState
+      }
+      expect(afterEditor.result).toEqual({ sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown' })
+    } finally {
+      await root.fiber.dispose()
+    }
+  })
+
+  it('syncs the client sidebar entry in real time via placement-changed events, throttled focus, and configForms, cleaning up on dispose', async () => {
+    const fakeWindow = new EventTarget()
+    const fakeDocument = Object.assign(new EventTarget(), { visibilityState: 'visible' as DocumentVisibilityState })
+    vi.stubGlobal('window', fakeWindow)
+    vi.stubGlobal('document', fakeDocument)
+    // `installAnywhereAccountStyles` checks `document.getElementById`; return non-null to skip style tag creation.
+    Object.assign(fakeDocument, { getElementById: () => ({}) })
+
+    let hostPlacement: AnywherePlacementState = { sidebar: false, conversation: false, writable: true, sidebarPreference: 'auto' }
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ result: hostPlacement }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const realNow = Date.now
+    let now = 1_700_000_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+
+    const root = new Context()
+    const registered = new Map<string, number>()
+    const mirrorListeners = new Set<() => void>()
+    let selfRevision = 1
+    const slotsService = {
+      entries: () => [],
+      inject: (name: string, register: () => () => void) => {
+        if (name === 'sidebar.panellist') registered.set(name, (registered.get(name) ?? 0) + 1)
+        const dispose = register()
+        return () => {
+          dispose()
+          if (name === 'sidebar.panellist') registered.set(name, Math.max(0, (registered.get(name) ?? 1) - 1))
+        }
+      },
+      register: () => () => {},
+    }
+    root.provide('slots', slotsService as never)
+    root.provide('layout', {} as never)
+    root.provide('locale', { register: () => () => {}, bind: () => (key: string) => key } as never)
+    root.provide('configForms', {
+      describe: () => ({
+        getSnapshot: () => ({ view: { namespaces: [{ ns: 'tokens-anywhere', revision: selfRevision }] } }),
+        subscribe: (listener: () => void) => {
+          mirrorListeners.add(listener)
+          return () => { mirrorListeners.delete(listener) }
+        },
+      }),
+    } as never)
+
+    const fiber = root.plugin(applyClient)
+    await fiber
+    try {
+      // Initial load: signed out -> sidebar entry is NOT registered.
+      await vi.waitFor(() => { expect(fetchMock).toHaveBeenCalledTimes(1) })
+      expect(registered.get('sidebar.panellist') ?? 0).toBe(0)
+
+      // 1. CustomEvent with valid detail updates sidebar immediately with zero extra fetches.
+      fakeWindow.dispatchEvent(new CustomEvent(ANYWHERE_PLACEMENT_CHANGED_EVENT, {
+        detail: { sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown' },
+      }))
+      expect(registered.get('sidebar.panellist')).toBe(1)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+
+      // CustomEvent hiding sidebar removes it immediately.
+      fakeWindow.dispatchEvent(new CustomEvent(ANYWHERE_PLACEMENT_CHANGED_EVENT, {
+        detail: { sidebar: false, conversation: false, writable: true, sidebarPreference: 'hidden' },
+      }))
+      expect(registered.get('sidebar.panellist')).toBe(0)
+
+      // 2. CustomEvent without detail reloads from Host and syncs sidebar.
+      hostPlacement = { sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown' }
+      fakeWindow.dispatchEvent(new CustomEvent(ANYWHERE_PLACEMENT_CHANGED_EVENT))
+      await vi.waitFor(() => { expect(registered.get('sidebar.panellist')).toBe(1) })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+
+      // 3. Window focus reloads from Host and is throttled for 1500ms.
+      hostPlacement = { sidebar: false, conversation: false, writable: true, sidebarPreference: 'hidden' }
+      fakeWindow.dispatchEvent(new Event('focus'))
+      await vi.waitFor(() => { expect(registered.get('sidebar.panellist')).toBe(0) })
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+
+      // Second focus within 1500ms is throttled.
+      now += 500
+      hostPlacement = { sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown' }
+      fakeWindow.dispatchEvent(new Event('focus'))
+      await new Promise(resolve => setTimeout(resolve, 10))
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+      expect(registered.get('sidebar.panellist')).toBe(0)
+
+      // After 1500ms, focus reloads and reveals the sidebar icon.
+      now += 1_500
+      fakeWindow.dispatchEvent(new Event('focus'))
+      await vi.waitFor(() => { expect(registered.get('sidebar.panellist')).toBe(1) })
+      expect(fetchMock).toHaveBeenCalledTimes(4)
+
+      // 4. configForms revision bump for 'tokens-anywhere' triggers a placement reload.
+      hostPlacement = { sidebar: false, conversation: false, writable: true, sidebarPreference: 'hidden' }
+      selfRevision += 1
+      for (const listener of [...mirrorListeners]) listener()
+      await vi.waitFor(() => { expect(registered.get('sidebar.panellist')).toBe(0) })
+      expect(fetchMock).toHaveBeenCalledTimes(5)
+
+      // 5. Disposing the fiber cleans up all window/document listeners.
+      await fiber.dispose()
+      fetchMock.mockClear()
+      now += 5_000
+      hostPlacement = { sidebar: true, conversation: false, writable: true, sidebarPreference: 'shown' }
+      fakeWindow.dispatchEvent(new Event('focus'))
+      fakeWindow.dispatchEvent(new CustomEvent(ANYWHERE_PLACEMENT_CHANGED_EVENT, { detail: hostPlacement }))
+      fakeDocument.dispatchEvent(new Event('visibilitychange'))
+      await new Promise(resolve => setTimeout(resolve, 10))
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(registered.get('sidebar.panellist')).toBe(0)
+    } finally {
+      Date.now = realNow
+      vi.restoreAllMocks()
+      await root.fiber.dispose()
+    }
+  })
 })
 
 describe('Uninstall cleanup', () => {
@@ -2631,5 +3164,180 @@ describe('signed-out login flow and hidden site switch UI', () => {
     expect(stylesSrc).toContain('.dshAnywhereSwitchFooter')
     expect(stylesSrc).toContain('[data-anywhere-login-ui]')
     expect(stylesSrc).toContain('corner-shape: round;')
+  })
+
+  it('parses public landing pricing cleanly, picks cheapest schedule/tier, and formats sub-cent rates', () => {
+    const rows = landingPricedModels({
+      featured: [{ provider: 'minimax', model: 'MiniMax-M4' }],
+      groups: [{
+        name: 'default',
+        models: [
+          {
+            model: 'MiniMax-H3', provider: 'minimax', tiers: [], video: { maxSeconds: 15 },
+            endpoints: ['minimax_video'],
+          },
+          {
+            model: 'text-embedding-3', provider: 'openai',
+            tiers: [{ input: '0.100000', output: '0.000000' }],
+            endpoints: ['embeddings'],
+          },
+          {
+            model: 'MiniMax-M3', provider: 'minimax',
+            tiers: [
+              { maxInputTokens: 512000, input: '1.632000', output: '6.528000', cacheRead: '0.326400' },
+              { maxInputTokens: null, input: '3.264000', output: '13.056000', cacheRead: '0.652800' },
+            ],
+            endpoints: ['chat_completions', 'messages'],
+          },
+          {
+            model: 'MiniMax-M4', provider: 'minimax',
+            tiers: [{ input: '3.000000', output: '12.000000', cacheRead: null }],
+            endpoints: ['messages'],
+          },
+          {
+            model: 'deepseek-flash', provider: 'deepseek',
+            tiers: [{ input: '0.900000', output: '3.600000', cacheRead: '0.018000' }],
+            schedule: {
+              timeZone: 'Asia/Shanghai',
+              periods: [{
+                kind: 'off_peak',
+                tiers: [{ input: '0.450000', output: '1.800000', cacheRead: '0.009000' }],
+              }],
+            },
+            endpoints: ['chat_completions'],
+          },
+        ],
+      }],
+      profiles: {
+        'deepseek-flash': { displayName: 'DeepSeek V4.1 Flash', contextWindow: 1_000_000 },
+        'MiniMax-M4': { displayName: 'MiniMax-M4', contextWindow: 1_000_000 },
+      },
+    }, {
+      items: [
+        { id: 'deepseek', name: 'DeepSeek' },
+        { id: 'minimax', name: 'MiniMax' },
+      ],
+    })
+
+    expect(rows).toEqual([
+      {
+        id: 'deepseek-flash',
+        name: 'DeepSeek V4.1 Flash',
+        family: 'deepseek',
+        provider: 'deepseek',
+        providerLabel: 'DeepSeek',
+        contextWindow: 1_000_000,
+        input: '0.450000',
+        cacheRead: '0.009000',
+        output: '1.800000',
+        variable: true,
+      },
+      {
+        id: 'MiniMax-M4',
+        name: 'MiniMax-M4',
+        family: 'minimax',
+        provider: 'minimax',
+        providerLabel: 'MiniMax',
+        contextWindow: 1_000_000,
+        input: '3.000000',
+        cacheRead: '3.000000',
+        output: '12.000000',
+        variable: false,
+      },
+      {
+        id: 'MiniMax-M3',
+        name: 'MiniMax-M3',
+        family: 'minimax',
+        provider: 'minimax',
+        providerLabel: 'MiniMax',
+        input: '1.632000',
+        cacheRead: '0.326400',
+        output: '6.528000',
+        variable: true,
+      },
+    ])
+
+    expect(formatLandingUnitPrice('0.009000', 'CNY')).toBe('¥0.009')
+    expect(formatLandingUnitPrice('0.450000', 'CNY')).toBe('¥0.45')
+    expect(formatLandingUnitPrice('1.632000', 'CNY')).toBe('¥1.632')
+    expect(formatLandingUnitPrice('0', 'CNY')).toBe('¥0.00')
+    expect(formatLandingUnitPrice('3.000000', 'USD')).toBe('$3.00')
+  })
+
+  it('caches and coalesces landingPricing reads through Host', async () => {
+    const pricingBody = {
+      groups: [{
+        name: 'default',
+        models: [{
+          model: 'deepseek-flash', provider: 'deepseek',
+          tiers: [{ input: '0.450000', output: '1.800000', cacheRead: '0.009000' }],
+          endpoints: ['chat_completions'],
+        }],
+      }],
+      profiles: { 'deepseek-flash': { displayName: 'DeepSeek V4.1 Flash', contextWindow: 1_000_000 } },
+    }
+    let pricingCalls = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/pricing')) {
+        pricingCalls += 1
+        return new Response(JSON.stringify(pricingBody), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (url.endsWith('/api/v1/status')) {
+        return new Response(JSON.stringify({ currency: 'CNY', providers: ['deepseek'] }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (url.endsWith('/api/v1/providers')) {
+        return new Response(JSON.stringify({ items: [{ id: 'deepseek', name: 'DeepSeek' }] }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response('not found', { status: 404 })
+    }))
+
+    const account = new AnywhereAccount(
+      { readRecord: async () => undefined, modifyRecord: async () => {}, deleteRecord: async () => {}, resolve: async () => undefined, set: async () => {}, unset: async () => {} } as never,
+      { read: async () => ({ entries: [] }), apply: async () => {}, describe: async () => ({}) } as never,
+      new AnywhereShell(() => {}, () => {}),
+      'https://tokens.example.test',
+    )
+    try {
+      const [first, second] = await Promise.all([account.landingPricing(), account.landingPricing()])
+      const third = await account.landingPricing()
+      expect(pricingCalls).toBe(1)
+      expect(first).toEqual(second)
+      expect(third).toEqual({
+        origin: 'https://tokens.example.test',
+        currency: 'CNY',
+        models: [{
+          id: 'deepseek-flash',
+          name: 'DeepSeek V4.1 Flash',
+          family: 'deepseek',
+          provider: 'deepseek',
+          providerLabel: 'DeepSeek',
+          contextWindow: 1_000_000,
+          input: '0.450000',
+          cacheRead: '0.009000',
+          output: '1.800000',
+          variable: false,
+        }],
+      })
+    } finally {
+      account.dispose()
+    }
+  })
+
+  it('renders the v5 left-aligned landing page with top-right sidebar switch and live price table', () => {
+    const accountSrc = readFileSync(join(import.meta.dirname, '../src/client/account.tsx'), 'utf8')
+    const pricingSrc = readFileSync(join(import.meta.dirname, '../src/client/landing-pricing.tsx'), 'utf8')
+    const stylesSrc = readFileSync(join(import.meta.dirname, '../src/client/styles.ts'), 'utf8')
+    expect(accountSrc).toContain('data-tokens-anywhere-landing=""')
+    expect(accountSrc).toContain('data-tokens-anywhere-landing-sidebar=""')
+    expect(accountSrc).toContain('一键登录，零配置即用')
+    expect(accountSrc).toContain('一份余额通吃，花销实时可控')
+    expect(accountSrc).toContain('价格优惠，新模型稳定跟进')
+    expect(accountSrc).not.toContain('相比普通中转站')
+    expect(accountSrc).not.toContain('查看模型价格')
+    expect(pricingSrc).toContain('data-tokens-anywhere-landing-pricing=""')
+    expect(pricingSrc).not.toContain('dangerouslySetInnerHTML')
+    expect(stylesSrc).toContain('.dshAnywhereLandingHeroTitle')
+    expect(stylesSrc).toContain('@container (max-width: 620px)')
   })
 })

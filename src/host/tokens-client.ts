@@ -4,8 +4,8 @@
  * reaches. Every request carries a code, a token or a key, so none follows a redirect and none is ever logged.
  */
 import {
-  conversationProviders, defaultPricedModels, providerDisplayNames, sanitizeAvatarUrl,
-  type AnywhereErrorCode, type AnywhereProblem, type AnywhereSite, type TokensUsageRow,
+  conversationProviders, defaultPricedModels, landingPricedModels, providerDisplayNames, sanitizeAvatarUrl,
+  type AnywhereErrorCode, type AnywhereLandingPricing, type AnywhereProblem, type AnywhereSite, type TokensUsageRow,
 } from '../account.ts'
 
 /** The public client Tokens Anywhere registers for DSH, with loopback redirect URIs. */
@@ -185,6 +185,22 @@ export async function readTokensSite(origin: string, signal: AbortSignal): Promi
     ...(providers === undefined ? {} : { providers }),
     ...(Object.keys(providerNames).length === 0 ? {} : { providerNames }),
   }
+}
+
+/** Public chat model price list for the signed-out landing page (`GET /api/v1/status`, `/api/v1/pricing`, `/api/v1/providers`). */
+export async function readTokensLandingPricing(origin: string, signal: AbortSignal): Promise<AnywhereLandingPricing> {
+  const [pricingReply, statusReply, providersReply] = await Promise.all([
+    send(`${origin}/api/v1/pricing`, { headers: { accept: 'application/json' } }, signal),
+    send(`${origin}/api/v1/status`, { headers: { accept: 'application/json' } }, signal).catch(() => undefined),
+    send(`${origin}/api/v1/providers`, { headers: { accept: 'application/json' } }, signal).catch(() => undefined),
+  ])
+  if (pricingReply.status !== 200) {
+    throw new AnywhereError(pricingReply.status >= 500 ? 'server' : 'rejected', `HTTP ${pricingReply.status}`)
+  }
+  const statusValue = statusReply?.status === 200 ? statusReply.body as { currency?: unknown } | undefined : undefined
+  const currency = statusValue?.currency === 'CNY' ? 'CNY' : 'USD'
+  const models = landingPricedModels(pricingReply.body, providersReply?.status === 200 ? providersReply.body : undefined)
+  return { origin, currency, models }
 }
 
 /** The signed-in user as `GET /api/v1/me` reports it. */

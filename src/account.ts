@@ -26,7 +26,9 @@ export const ANYWHERE_ACCOUNT_ROUTES = {
   custom: '/api/tokens-anywhere/custom',
   /** GET with `days` (7 or 30): the account's usage by day and model, which the page sums up. */
   usage: '/api/tokens-anywhere/usage',
-  /** GET reads where the page shows besides Settings; POST `{ sidebar?, conversation? }` changes it. */
+  /** GET reads public chat model prices for the signed-out landing page (cached by Host). */
+  pricing: '/api/tokens-anywhere/pricing',
+  /** GET reads where the page shows besides Settings; POST `{ sidebar?, autoSidebar?, conversation? }` changes it. */
   placement: '/api/tokens-anywhere/placement',
   /** POST `{ localCurrency }`: whether the page shows amounts in the local currency instead of US dollars; the account's own setting stays as it is. */
   currency: '/api/tokens-anywhere/currency',
@@ -59,12 +61,17 @@ export interface AnywhereLocalState {
   readonly revealFiles: boolean
 }
 
+/** Tri-state sidebar preference: `auto` follows sign-in, `shown` and `hidden` are explicit user choices. */
+export type AnywhereSidebarPreference = 'auto' | 'shown' | 'hidden'
+
 /** Where the page shows besides Settings, kept in the plugin's configuration. */
 export interface AnywherePlacementState {
   readonly sidebar: boolean
   readonly conversation: boolean
   /** Whether a configuration editor can save a change. */
   readonly writable: boolean
+  /** Underlying tri-state preference: `undefined` -> `'auto'`, `true` -> `'shown'`, `false` -> `'hidden'`. */
+  readonly sidebarPreference?: AnywhereSidebarPreference
 }
 
 /** Tokens Anywhere international site: its sign-in and authorize pages, the console, its API and its gateway share this origin. */
@@ -418,6 +425,31 @@ export interface AnywhereSite {
   readonly providerNames?: Readonly<Record<string, string>>
 }
 
+/** One chat model row shown on the signed-out landing page's live price table. */
+export interface AnywherePricedRow {
+  readonly id: string
+  readonly name: string
+  readonly family: AnywhereModelFamily
+  readonly provider: string
+  readonly providerLabel: string
+  readonly contextWindow?: number
+  /** Lowest-tier input price per 1M tokens in the site's currency, as a decimal string. */
+  readonly input: string
+  /** Lowest-tier cached input price per 1M tokens (equals input when cacheRead is unset). */
+  readonly cacheRead: string
+  /** Lowest-tier output price per 1M tokens in the site's currency, as a decimal string. */
+  readonly output: string
+  /** True when the price varies by prompt length or time of day (marked with `*`). */
+  readonly variable: boolean
+}
+
+/** Public chat model price list for the signed-out landing page (`GET /api/tokens-anywhere/pricing`). */
+export interface AnywhereLandingPricing {
+  readonly origin: string
+  readonly currency: AnywhereCurrency
+  readonly models: readonly AnywherePricedRow[]
+}
+
 /**
  * How Tokens Anywhere's console shows money (web/lib/currency.ts, web/lib/local-currency.ts): every amount is in the
  * site's currency. On the international site, whose amounts are US dollars, a reader whose language has a currency of
@@ -631,6 +663,117 @@ export interface TokensModelProfile {
   readonly displayName?: string
   readonly contextWindow?: number | null
   readonly capabilities?: readonly string[]
+}
+
+interface RawPriceTier {
+  readonly input?: unknown
+  readonly output?: unknown
+  readonly cacheRead?: unknown
+}
+
+function numericPrice(value: unknown): number | undefined {
+  if (typeof value !== 'string' || value.trim() === '') return undefined
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined
+}
+
+function rawProviderLabels(body: unknown): Record<string, string> {
+  const items = (body as { items?: unknown } | undefined)?.items
+  if (!Array.isArray(items)) return {}
+  const labels: Record<string, string> = {}
+  for (const item of items as { id?: unknown; name?: unknown }[]) {
+    if (typeof item?.id !== 'string' || typeof item?.name !== 'string') continue
+    const family = anywhereProviderFamily(item.id)
+    const name = item.name.trim()
+    if (family !== undefined && name !== '') labels[family] = name
+  }
+  return labels
+}
+
+/**
+ * Conversation models and their lowest-tier prices from Tokens Anywhere's public `GET /api/v1/pricing` (and optional
+ * `GET /api/v1/providers`), formatted for the signed-out landing page. Video and non-conversation models are excluded.
+ */
+export function landingPricedModels(pricing: unknown, providersBody?: unknown): AnywherePricedRow[] {
+  const priced = defaultPricedModels(pricing)
+  if (priced === undefined) return []
+  const rawProfiles = (pricing as { profiles?: unknown } | undefined)?.profiles
+  const profiles = typeof rawProfiles === 'object' && rawProfiles !== null
+    ? rawProfiles as Readonly<Record<string, TokensModelProfile | undefined>>
+    : {}
+  const rawFeatured = (pricing as { featured?: unknown } | undefined)?.featured
+  const featuredOrder = new Map<string, number>()
+  if (Array.isArray(rawFeatured)) {
+    rawFeatured.forEach((entry: { model?: unknown }, index) => {
+      if (typeof entry?.model === 'string' && !featuredOrder.has(entry.model)) featuredOrder.set(entry.model, index)
+    })
+  }
+  const providerLabels = rawProviderLabels(providersBody)
+  const unknownNames = providerDisplayNames(providersBody)
+  const rows: AnywherePricedRow[] = []
+  for (const item of priced) {
+    if (typeof item?.model !== 'string' || item.model.trim() === '') continue
+    if (Array.isArray(item.endpoints)) {
+      if (!item.endpoints.some(endpoint => typeof endpoint === 'string' && CONVERSATION_ENDPOINTS.includes(endpoint))) continue
+    } else if (item.video !== undefined && item.video !== null) {
+      continue
+    }
+    const raw = item as TokensPricedModel & {
+      readonly tiers?: unknown
+      readonly schedule?: { readonly periods?: unknown } | null
+    }
+    const baseTiers = Array.isArray(raw.tiers) ? raw.tiers as RawPriceTier[] : []
+    const periods = Array.isArray(raw.schedule?.periods)
+      ? raw.schedule!.periods as { readonly tiers?: unknown }[]
+      : []
+    const tierLists: RawPriceTier[][] = [
+      ...(baseTiers.length > 0 ? [baseTiers] : []),
+      ...periods.flatMap(period => Array.isArray(period?.tiers) && period.tiers.length > 0 ? [period.tiers as RawPriceTier[]] : []),
+    ]
+    let best: { input: string; output: string; cacheRead: string; inputNum: number; outputNum: number } | undefined
+    for (const tiers of tierLists) {
+      const first = tiers[0]
+      const inputNum = numericPrice(first?.input)
+      const outputNum = numericPrice(first?.output)
+      if (inputNum === undefined || outputNum === undefined) continue
+      const input = String(first!.input).trim()
+      const output = String(first!.output).trim()
+      const cacheNum = numericPrice(first?.cacheRead)
+      const cacheRead = cacheNum === undefined ? input : String(first!.cacheRead).trim()
+      if (best === undefined || inputNum < best.inputNum || (inputNum === best.inputNum && outputNum < best.outputNum)) {
+        best = { input, output, cacheRead, inputNum, outputNum }
+      }
+    }
+    if (best === undefined) continue
+    const provider = typeof item.provider === 'string' ? item.provider : ''
+    const family = anywhereModelFamily(provider, item.model)
+    const profile = own(profiles, item.model)
+    const name = typeof profile?.displayName === 'string' && profile.displayName.trim() !== '' ? profile.displayName.trim() : item.model
+    const contextWindow = typeof profile?.contextWindow === 'number' && Number.isFinite(profile.contextWindow) && profile.contextWindow > 0
+      ? profile.contextWindow
+      : undefined
+    const providerLabel = own(providerLabels, family) ?? anywhereFamilyName(family, unknownNames)
+    const variable = baseTiers.length > 1 || periods.length > 0
+    rows.push({
+      id: item.model,
+      name,
+      family,
+      provider,
+      providerLabel,
+      ...(contextWindow === undefined ? {} : { contextWindow }),
+      input: best.input,
+      cacheRead: best.cacheRead,
+      output: best.output,
+      variable,
+    })
+  }
+  return rows.sort((a, b) => {
+    const familyCmp = compareFamilies(a.family, b.family)
+    if (familyCmp !== 0) return familyCmp
+    const fa = featuredOrder.get(a.id) ?? Number.MAX_SAFE_INTEGER
+    const fb = featuredOrder.get(b.id) ?? Number.MAX_SAFE_INTEGER
+    return fa - fb || a.name.localeCompare(b.name)
+  })
 }
 
 /** Levels pi-ai knows, weakest first. */

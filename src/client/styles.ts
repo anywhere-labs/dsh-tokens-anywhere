@@ -18,7 +18,9 @@ const CSS = `
 }
 /* Title rows as the official pages draw theirs: the title, then its tags. */
 .dshAnywhereHeader { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.dshAnywhereHeaderBrand { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .dshAnywhereHeader h2 { margin: 0; font-size: 22px; font-weight: 600; line-height: 1.35; }
+.dshAnywhereLandingHeader { justify-content: space-between; gap: 10px 20px; }
 /* The official status tag size: beside a larger title, the capsule's own line box shows. */
 .dshAnywhereStatusTag { height: 18px; padding: 0 7px; font-size: 10px; line-height: 1; }
 /* Subtle edition badge trigger in Settings header: visually identical to a plain tag at rest. */
@@ -515,6 +517,241 @@ body[data-ds-dark-theme] .dshAnywhereBoard {
 .dshAnywhereRangeNote { font-size: 12px; line-height: 18px; text-align: right; }
 @media (max-width: 640px) {
   .dshAnywhereStats { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Signed-out DSH Landing Page (left-aligned secondary page; DSH shell scale × AA-landingpage display contrast). */
+.dshAnywherePage {
+  --dsh-anywhere-connect-gradient: linear-gradient(100deg, #5d6f96 0%, #766d96 55%, #917386 100%);
+  --dsh-anywhere-gold-gradient: linear-gradient(110deg, #8a7e67 0%, #685e49 32%, #857860 55%, #5f5542 78%, #8a7e67 100%);
+}
+body[data-ds-dark-theme] .dshAnywherePage,
+.dark .dshAnywherePage {
+  --dsh-anywhere-connect-gradient: linear-gradient(100deg, #c0c9dc 0%, #c9c2dc 55%, #d6c5d0 100%);
+  --dsh-anywhere-gold-gradient: linear-gradient(110deg, #ddd7cc 0%, #b8ae9b 30%, #d2c9b8 54%, #a89e8b 78%, #ddd7cc 100%);
+}
+.dshAnywhereLandingWordmark {
+  display: inline-block; flex: none; height: 19px; aspect-ratio: 5670 / 942;
+  background-color: var(--dsw-alias-label-primary);
+  -webkit-mask: url("${TOKENS_ANYWHERE_WORDMARK_MASK_URI}") no-repeat left center / contain;
+  mask: url("${TOKENS_ANYWHERE_WORDMARK_MASK_URI}") no-repeat left center / contain;
+}
+.dshAnywherePage[data-frame="section"] .dshAnywhereLandingWordmark { height: 18px; }
+.dshAnywhereLandingSidebarCtrl {
+  display: inline-flex; flex: none; align-items: center; gap: 9px;
+  padding: 4px 4px 4px 10px; border-radius: 999px; corner-shape: round;
+  color: var(--dsw-alias-label-tertiary); font-size: 13px; line-height: 20px;
+  -webkit-app-region: no-drag; app-region: no-drag;
+  transition: background 120ms ease, color 120ms ease;
+}
+.dshAnywherePage[data-frame="section"] .dshAnywhereLandingSidebarCtrl { font-size: 12.5px; }
+.dshAnywhereLandingSidebarCtrl:hover {
+  background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary);
+}
+.dshAnywhereLandingSidebarLabel { cursor: pointer; user-select: none; }
+.dshAnywhereLandingSwitch { width: 34px; height: 19px; }
+.dshAnywhereLandingSwitch .dshAnywhereToggleKnob { width: 15px; height: 15px; }
+.dshAnywhereLandingSwitch[aria-checked="true"] .dshAnywhereToggleKnob { transform: translateX(15px); }
+.dshAnywhereLanding {
+  container-type: inline-size; display: flex; flex-direction: column; width: 100%; text-align: left;
+}
+.dshAnywhereHiddenBanner {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 20px; padding: 8px 12px;
+  border: .5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-settings-card-fill); color: var(--dsw-alias-label-secondary);
+  font-size: 12px; line-height: 18px;
+}
+.dshAnywhereHiddenBannerDot {
+  width: 6px; height: 6px; flex: none; border-radius: 50%; corner-shape: round;
+  background: var(--dsw-alias-label-tertiary);
+}
+.dshAnywhereLandingHero { padding-bottom: 38px; }
+.dshAnywherePage[data-frame="section"] .dshAnywhereLandingHero { padding-bottom: 30px; }
+.dshAnywhereLandingHeroTitle {
+  margin: 0; font-size: clamp(36px, 3.8vw, 44px); font-weight: 600; line-height: 1.18;
+  letter-spacing: -0.035em; color: var(--dsw-alias-label-primary);
+}
+.dshAnywherePage[data-frame="page"] .dshAnywhereLandingHeroTitle {
+  font-size: clamp(36px, 3.8vw, 44px); font-weight: 600; line-height: 1.18;
+}
+.dshAnywherePage[data-frame="section"] .dshAnywhereLandingHeroTitle {
+  font-size: 32px; line-height: 1.2; letter-spacing: -0.03em;
+}
+.dshAnywherePage[data-frame="view"] .dshAnywhereLandingHeroTitle {
+  font-size: 28px; line-height: 1.22; letter-spacing: -0.025em;
+}
+.dshAnywhereLandingHeroLine { display: block; }
+.dshAnywhereToneAccent {
+  background-image: var(--dsh-anywhere-connect-gradient);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+}
+.dshAnywhereToneGold {
+  background-image: var(--dsh-anywhere-gold-gradient);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+}
+.dshAnywhereLandingError { margin-top: 16px; max-width: 560px; }
+.dshAnywhereLandingCtaRow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 26px; }
+.dshAnywherePage[data-frame="section"] .dshAnywhereLandingCtaRow { margin-top: 22px; }
+.dshAnywhereLandingPrimaryBtn {
+  box-sizing: border-box; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 8px;
+  height: 42px; padding: 0 22px; border: 0; border-radius: 999px; corner-shape: round;
+  background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground);
+  font: inherit; font-size: 14px; font-weight: 500; line-height: 22px; white-space: nowrap; cursor: pointer;
+  transition: background 120ms ease, opacity 120ms ease;
+}
+.dshAnywherePage[data-frame="section"] .dshAnywhereLandingPrimaryBtn { height: 40px; padding: 0 20px; }
+.dshAnywhereLandingPrimaryBtn:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }
+.dshAnywhereLandingPrimaryBtn:disabled { cursor: default; opacity: .6; }
+.dshAnywhereLandingPrimaryBtn:focus-visible,
+.dshAnywhereLandingSecondaryBtn:focus-visible,
+.dshAnywhereLandingChip:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+.dshAnywhereLandingPrimaryBtn svg { transition: transform 140ms ease; }
+.dshAnywhereLandingPrimaryBtn:hover:not(:disabled) svg { transform: translateX(2px); }
+.dshAnywhereLandingWaitingBox {
+  margin-top: 24px; padding: 16px 18px; max-width: 560px;
+  border: .5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-xl, 12px);
+  background: var(--dsw-alias-settings-card-fill);
+}
+.dshAnywhereLandingWaitingTitle {
+  display: flex; align-items: center; gap: 8px;
+  color: var(--dsw-alias-label-primary); font-size: 14px; font-weight: 500; line-height: 22px;
+}
+.dshAnywhereLandingSpinner {
+  width: 14px; height: 14px; flex: none; border-radius: 50%; corner-shape: round;
+  border: 1.8px solid var(--dsw-alias-border-l3); border-top-color: var(--dsw-alias-label-primary);
+  animation: dshAnywhereSpin .85s linear infinite;
+}
+.dshAnywhereLandingWaitingDesc {
+  margin: 6px 0 0; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px;
+}
+.dshAnywhereLandingWaitingActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.dshAnywhereLandingSecondaryBtn {
+  box-sizing: border-box; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px;
+  height: 34px; padding: 0 14px; border: .5px solid var(--dsw-alias-border-l3);
+  border-radius: 999px; corner-shape: round; background: transparent; color: var(--dsw-alias-label-primary);
+  font: inherit; font-size: 13px; line-height: 20px; white-space: nowrap; text-decoration: none; cursor: pointer;
+}
+.dshAnywhereLandingSecondaryBtn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.dshAnywhereLandingSecondaryBtn:disabled { cursor: default; opacity: .55; }
+.dshAnywhereLandingHeroMeta {
+  margin: 14px 0 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px;
+}
+.dshAnywhereLandingHighlights {
+  border-top: .5px solid var(--dsw-alias-border-l2); padding: 34px 0 40px;
+}
+.dshAnywherePage[data-frame="section"] .dshAnywhereLandingHighlights { padding: 28px 0 32px; }
+.dshAnywhereLandingGrid3 {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 32px;
+}
+.dshAnywhereLandingFeature { display: flex; flex-direction: column; min-width: 0; }
+.dshAnywhereLandingFeatureNum {
+  margin-bottom: 6px; color: var(--dsw-alias-label-tertiary);
+  font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums;
+}
+.dshAnywhereLandingFeatureTitle {
+  margin: 0; color: var(--dsw-alias-label-primary); font-size: 16px; font-weight: 600;
+  line-height: 24px; letter-spacing: -0.015em;
+}
+.dshAnywherePage[data-frame="section"] .dshAnywhereLandingFeatureTitle { font-size: 15px; line-height: 22px; }
+.dshAnywhereLandingFeatureBody {
+  margin: 8px 0 0; color: var(--dsw-alias-label-secondary); font-size: 14px; line-height: 23px;
+}
+.dshAnywherePage[data-frame="section"] .dshAnywhereLandingFeatureBody { font-size: 13.5px; line-height: 22px; }
+.dshAnywhereLandingPricing {
+  border-top: .5px solid var(--dsw-alias-border-l2); padding: 38px 0 0;
+}
+.dshAnywherePage[data-frame="section"] .dshAnywhereLandingPricing { padding: 30px 0 0; }
+.dshAnywhereLandingSectionHead {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: 8px 24px; margin-bottom: 20px;
+}
+.dshAnywhereLandingSectionTitle {
+  margin: 0; color: var(--dsw-alias-label-primary); font-size: clamp(26px, 2.6vw, 32px);
+  font-weight: 600; line-height: 1.22; letter-spacing: -0.03em;
+}
+.dshAnywherePage[data-frame="section"] .dshAnywhereLandingSectionTitle {
+  font-size: 24px; line-height: 1.25; letter-spacing: -0.025em;
+}
+.dshAnywhereLandingSectionLead {
+  margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 13px; line-height: 20px;
+}
+.dshAnywhereLandingFilters {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 14px;
+}
+.dshAnywhereLandingChip {
+  height: 28px; padding: 0 12px; border: .5px solid var(--dsw-alias-border-l2);
+  border-radius: 999px; corner-shape: round; background: transparent; color: var(--dsw-alias-label-secondary);
+  font: inherit; font-size: 12.5px; line-height: 1; cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.dshAnywhereLandingChip:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.dshAnywhereLandingChip[aria-pressed="true"] {
+  border-color: transparent; background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground); font-weight: 500;
+}
+.dshAnywhereLandingTableWrap { width: 100%; overflow-x: auto; }
+.dshAnywhereLandingPriceTable { width: 100%; border-collapse: collapse; font-size: 14px; }
+.dshAnywherePage[data-frame="section"] .dshAnywhereLandingPriceTable { font-size: 13.5px; }
+.dshAnywhereLandingPriceTable thead th {
+  padding: 12px 12px 12px 0; border-bottom: .5px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-tertiary); font-size: 13px; font-weight: 400; line-height: 20px;
+  text-align: right; white-space: nowrap;
+}
+.dshAnywherePage[data-frame="section"] .dshAnywhereLandingPriceTable thead th { font-size: 12.5px; }
+.dshAnywhereLandingPriceTable thead th:first-child { text-align: left; }
+.dshAnywhereLandingPriceTable thead th:last-child { padding-right: 0; }
+.dshAnywhereLandingPriceTable tbody td {
+  padding: 14px 12px 14px 0; border-bottom: .5px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums;
+  text-align: right; vertical-align: middle; white-space: nowrap;
+}
+.dshAnywhereLandingPriceTable tbody td:first-child { text-align: left; white-space: normal; }
+.dshAnywhereLandingPriceTable tbody td:last-child { padding-right: 0; }
+.dshAnywhereLandingPriceTable tbody tr:not(.dshAnywhereLandingSkeletonRow):hover {
+  background: var(--dsw-alias-settings-card-fill);
+}
+.dshAnywhereLandingMutedNum { color: var(--dsw-alias-label-secondary) !important; }
+.dshAnywhereLandingModelCell { display: flex; align-items: center; gap: 11px; min-width: 200px; }
+.dshAnywhereLandingProviderIcon { width: 20px; height: 20px; flex: none; color: var(--dsw-alias-label-primary); opacity: .9; }
+.dshAnywhereLandingModelMeta { display: flex; flex-direction: column; min-width: 0; }
+.dshAnywhereLandingModelNameRow { display: flex; align-items: center; gap: 6px; }
+.dshAnywhereLandingModelName { color: var(--dsw-alias-label-primary); font-size: 14px; font-weight: 500; line-height: 20px; }
+.dshAnywherePage[data-frame="section"] .dshAnywhereLandingModelName { font-size: 13.5px; }
+.dshAnywhereLandingCtxBadge {
+  padding: 2px 5px; border-radius: 4px; background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums;
+}
+.dshAnywhereLandingProviderLabel { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.dshAnywhereLandingPriceVal { position: relative; display: inline-block; }
+.dshAnywhereLandingStar {
+  position: absolute; top: -1px; left: 100%; padding-left: 2px;
+  color: var(--dsw-alias-label-tertiary); font-size: 11px;
+}
+.dshAnywhereLandingPriceFooter {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 20px; margin-top: 14px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px;
+}
+.dshAnywhereLandingTextLink {
+  display: inline-flex; align-items: center; gap: 4px; color: var(--dsw-alias-label-secondary);
+  font-size: 13px; font-weight: 500; text-decoration: none;
+}
+.dshAnywhereLandingTextLink:hover { color: var(--dsw-alias-label-primary); }
+.dshAnywhereLandingSkeletonCircle {
+  width: 20px; height: 20px; flex: none; border-radius: 50%; corner-shape: round;
+  background: var(--dsw-alias-bg-skeleton, var(--dsw-alias-bg-layer-2));
+}
+.dshAnywhereLandingSkeletonLine {
+  display: inline-block; height: 14px; border-radius: 4px;
+  background: var(--dsw-alias-bg-skeleton, var(--dsw-alias-bg-layer-2));
+}
+.dshAnywhereLandingSkeletonSub { height: 11px; margin-top: 5px; }
+.dshAnywhereLandingSkeletonNum { width: 48px; }
+@container (max-width: 620px) {
+  .dshAnywhereLandingGrid3 { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .dshAnywherePage .dshAnywhereLandingHeroTitle { font-size: 30px; }
+  .dshAnywherePage .dshAnywhereLandingSectionTitle { font-size: 24px; }
 }
 `
 

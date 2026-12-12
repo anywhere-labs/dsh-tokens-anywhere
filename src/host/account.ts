@@ -15,15 +15,15 @@ import type { SettingsForms } from '@deepseek-ai/dsh-settings'
 import {
   ANYWHERE_ACCOUNT_ROUTES, ANYWHERE_API_KEY_REF, ANYWHERE_EDITIONS, TOKENS_ANYWHERE_CN_ORIGIN, TOKENS_ANYWHERE_ORIGINS,
   TOKENS_ANYWHERE_URL_VARIABLE, beijingDates, isProductionTokensOrigin, sanitizeAvatarUrl, tokensAnywhereOverride,
-  type AnywhereAccountSnapshot, type AnywhereCurrency, type AnywhereEdition, type AnywhereMoneyDisplay, type AnywhereProblem,
-  type AnywhereSignInPhase, type AnywhereSite, type AnywhereUsageRows,
+  type AnywhereAccountSnapshot, type AnywhereCurrency, type AnywhereEdition, type AnywhereLandingPricing,
+  type AnywhereMoneyDisplay, type AnywhereProblem, type AnywhereSignInPhase, type AnywhereSite, type AnywhereUsageRows,
 } from '../account.ts'
 import { AnywhereModels, PI_AI_ENTRY } from './models.ts'
 import type { AnywhereSettings } from './settings.ts'
 import { AnywhereShell } from './shell.ts'
 import {
-  AnywhereError, TokensApi, TokensGrantError, anywhereProblem, exchangeTokensCode, readTokensSite, readYuanRate, refreshTokens,
-  revokeTokens, tokensAuthorizeUrl, type TokensUser,
+  AnywhereError, TokensApi, TokensGrantError, anywhereProblem, exchangeTokensCode, readTokensLandingPricing,
+  readTokensSite, readYuanRate, refreshTokens, revokeTokens, tokensAuthorizeUrl, type TokensUser,
 } from './tokens-client.ts'
 
 const NO_STORE = { 'cache-control': 'no-store' }
@@ -255,6 +255,12 @@ export interface CurrencyChoice {
 /** Following the account, as a Host without the plugin's configuration has it. */
 const FOLLOW_ACCOUNT: CurrencyChoice = { localCurrency: () => undefined, save: async () => { throw new AnywhereError('failed') } }
 
+/** Sidebar auto-enable hook backed by the plugin's volatile configuration. */
+export interface SidebarPlacement {
+  /** Persist `sidebar: true` only while unset (`undefined`), never overriding explicit `false`. */
+  autoEnableSidebar(): Promise<boolean>
+}
+
 /** Sign-in, tokens, key, models and account state; every change runs in order through one queue. */
 export class AnywhereAccount {
   private attempt: Attempt | undefined
@@ -279,6 +285,8 @@ export class AnywhereAccount {
   /** What a Tokens Anywhere said of itself, undefined in `site` while it could not be read. */
   private siteRead: { readonly origin: string; readonly site: AnywhereSite | undefined; readonly checkedAt: number } | undefined
   private sitePending: { readonly origin: string; readonly done: Promise<void> } | undefined
+  private landingPricingRead: { readonly origin: string; readonly data: AnywhereLandingPricing; readonly checkedAt: number } | undefined
+  private landingPricingPending: { readonly origin: string; readonly done: Promise<AnywhereLandingPricing> } | undefined
   private modelsCheckedAt: number | undefined
   private modelsCheckFailedAt: number | undefined
   private modelsCheckPending: Promise<void> | undefined
@@ -300,6 +308,7 @@ export class AnywhereAccount {
     private readonly currency: CurrencyChoice = FOLLOW_ACCOUNT,
     /** Fixed to `origin` alone (development override or tests) rather than offering both production editions. */
     private readonly singleOrigin = !isProductionTokensOrigin(origin),
+    private readonly sidebarPlacement?: SidebarPlacement,
   ) {
     this.models = new AnywhereModels(
       credentials, settings, () => local.storeKey() && local.writeModels(), () => local.geminiNative(),
@@ -326,6 +335,8 @@ export class AnywhereAccount {
   private async openStored(): Promise<AccountRecord | undefined> {
     const account = await this.account()
     if (account === undefined) return undefined
+    // Upgraded signed-in users persist `sidebar: true` immediately so a later sign-out never hides their entry.
+    void this.sidebarPlacement?.autoEnableSidebar().catch(() => {})
     let token: string | undefined
     if (account.sealedRefreshToken !== undefined) {
       token = await this.shell.open(account.sealedRefreshToken)
@@ -363,6 +374,11 @@ export class AnywhereAccount {
   private async account(): Promise<AccountRecord | undefined> {
     const record = await this.credentials.readRecord(ACCOUNT_RECORD)
     return record?.kind === 'grant' && isAccountRecord(record.payload) ? record.payload : undefined
+  }
+
+  /** Whether a Tokens Anywhere account is currently stored on this Host. */
+  async hasAccount(): Promise<boolean> {
+    return (await this.account()) !== undefined
   }
 
   /** Change the stored account, unless it was signed out meanwhile. */
@@ -616,6 +632,7 @@ export class AnywhereAccount {
       if (previousAccount !== undefined && previousRefresh !== undefined && (switchingSite || previousRefresh !== set.refreshToken)) {
         void revokeTokens(previousAccount.origin, previousRefresh, AbortSignal.timeout(10_000))
       }
+      await this.sidebarPlacement?.autoEnableSidebar().catch(() => {})
       this.finish(attempt, 'succeeded')
       this.schedule()
       void this.refreshBalance(record)
@@ -964,6 +981,31 @@ export class AnywhereAccount {
     return { days, dates, rows: await this.api(account.origin).dailyUsage(from, to, this.lifetime.signal) }
   }
 
+  /**
+   * Public chat model prices for the signed-out landing page: fixed development origin when overridden, else the
+   * China site (matching the default CN sign-in flow). Cached for an hour, coalescing concurrent reads.
+   */
+  async landingPricing(): Promise<AnywhereLandingPricing> {
+    const origin = this.singleOrigin ? this.origin : TOKENS_ANYWHERE_CN_ORIGIN
+    const known = this.landingPricingRead?.origin === origin ? this.landingPricingRead : undefined
+    if (known !== undefined && Date.now() - known.checkedAt < SITE_MAX_AGE_MS) return known.data
+    if (this.landingPricingPending?.origin === origin) return this.landingPricingPending.done
+    const done = readTokensLandingPricing(origin, this.lifetime.signal).then(
+      (data) => {
+        this.landingPricingRead = { origin, data, checkedAt: Date.now() }
+        return data
+      },
+      (error: unknown) => {
+        if (known !== undefined) return known.data
+        throw error
+      },
+    ).finally(() => {
+      if (this.landingPricingPending?.done === done) this.landingPricingPending = undefined
+    })
+    this.landingPricingPending = { origin, done }
+    return done
+  }
+
   /** Remove the key, our routes and the account. */
   private async clearAccount(notice?: AnywhereProblem): Promise<void> {
     const account = await this.account()
@@ -1109,7 +1151,15 @@ export async function openProfileConfiguration(ctx: Context): Promise<void> {
  * @param ctx - the plugin's context.
  * @param settings - the plugin's configuration, which says what the account writes into DSH's local files.
  */
-export function installAnywhereAccount(ctx: Context, settings: AnywhereSettings): void {
+export function installAnywhereAccount(ctx: Context, settings: AnywhereSettings): { isSignedIn(): Promise<boolean> } {
+  let activeAccount: AnywhereAccount | undefined
+  const isSignedIn = async (): Promise<boolean> => {
+    if (activeAccount !== undefined) return activeAccount.hasAccount()
+    const credentials = ctx.get('credentials')
+    if (credentials === undefined) return false
+    const record = await credentials.readRecord(ACCOUNT_RECORD)
+    return record?.kind === 'grant' && isAccountRecord(record.payload)
+  }
   const local: LocalFiles = {
     storeKey: () => settings.get('storeKey'),
     writeModels: () => settings.get('writeModels'),
@@ -1121,6 +1171,11 @@ export function installAnywhereAccount(ctx: Context, settings: AnywhereSettings)
     localCurrency: () => settings.get('localCurrency'),
     save: localCurrency => settings.save({ localCurrency }),
   }
+  ctx.inject(['configEditor'], () => {
+    void isSignedIn().then((signedIn) => {
+      if (signedIn) return settings.autoEnableSidebar()
+    }).catch(() => {})
+  })
   ctx.inject(['connection', 'credentials', 'settings'], (inner) => {
     const override = process.env[TOKENS_ANYWHERE_URL_VARIABLE]
     const overridden = tokensAnywhereOverride(override)
@@ -1130,9 +1185,13 @@ export function installAnywhereAccount(ctx: Context, settings: AnywhereSettings)
     }
     let account: AnywhereAccount | undefined
     const shell = new AnywhereShell(() => { account?.windowClosed() }, () => { account?.linkOpened() })
-    account = new AnywhereAccount(inner.credentials, inner.settings, shell, origin, local, currency, overridden !== undefined)
+    account = new AnywhereAccount(inner.credentials, inner.settings, shell, origin, local, currency, overridden !== undefined, settings)
     const current = account
-    inner.effect(() => () => { current.dispose() }, 'Anywhere account sign-in')
+    activeAccount = current
+    inner.effect(() => () => {
+      if (activeAccount === current) activeAccount = undefined
+      current.dispose()
+    }, 'Anywhere account sign-in')
     // The Desktop's service comes and goes with its own generation; the account outlives it.
     inner.inject(['desktopTokensAnywhere'], (desktop) => {
       desktop.effect(() => shell.attach(desktop.desktopTokensAnywhere), 'Anywhere account: DSH Next sign-in window and keychain')
@@ -1181,6 +1240,7 @@ export function installAnywhereAccount(ctx: Context, settings: AnywhereSettings)
       [ANYWHERE_ACCOUNT_ROUTES.openConfig, 'POST', () => openProfileConfiguration(inner)],
       [ANYWHERE_ACCOUNT_ROUTES.custom, 'POST', body => current.setCustom(body)],
       [ANYWHERE_ACCOUNT_ROUTES.usage, 'GET', (_body, query) => current.usage(query)],
+      [ANYWHERE_ACCOUNT_ROUTES.pricing, 'GET', () => current.landingPricing()],
     ]
     for (const [path, method, run] of routes) {
       inner.connection.fetch.register({
@@ -1189,4 +1249,5 @@ export function installAnywhereAccount(ctx: Context, settings: AnywhereSettings)
       })
     }
   })
+  return { isSignedIn }
 }

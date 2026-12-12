@@ -14,11 +14,14 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { AnywhereAccountSettings } from './account.tsx'
 import { AnywhereSettingsGlyph, anywherePlacement, registerAnywhereEntries } from './entries.tsx'
 import type { ModelSettings } from './models.tsx'
-import type { AnywherePlacement, WatchRoutes } from './shared.ts'
+import {
+  ANYWHERE_PLACEMENT_CHANGED_EVENT, isAnywherePlacementState, type AnywherePlacement, type WatchRoutes,
+} from './shared.ts'
 import { installAnywhereAccountStyles } from './styles.ts'
 
 const PACKAGE_NAME = '@agents-anywhere/dsh-tokens-anywhere'
 const PLACEMENT_RETRY_MS = [300, 600, 1200, 2000] as const
+const PLACEMENT_FOCUS_THROTTLE_MS = 1500
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -60,18 +63,25 @@ export function apply(ctx: Context): void {
     routeListeners.add(listener)
     return () => { routeListeners.delete(listener) }
   }
+  const placement = anywherePlacement()
   ctx.inject(['configForms'], (inner) => {
     const mirror = inner.configForms.describe()
-    const revision = (): number | undefined => mirror.getSnapshot().view?.namespaces.find(view => view.ns === 'llm-pi-ai')?.revision
-    let seen = revision()
+    const revisionOf = (ns: string): number | undefined => mirror.getSnapshot().view?.namespaces.find(view => view.ns === ns)?.revision
+    let seenRoutes = revisionOf('llm-pi-ai')
+    let seenSelf = revisionOf('tokens-anywhere')
     inner.effect(() => mirror.subscribe(() => {
-      const next = revision()
-      if (next === seen) return
-      seen = next
-      for (const listener of [...routeListeners]) listener()
-    }), 'tokens-anywhere: routes edited in Settings → Models')
+      const nextRoutes = revisionOf('llm-pi-ai')
+      if (nextRoutes !== seenRoutes) {
+        seenRoutes = nextRoutes
+        for (const listener of [...routeListeners]) listener()
+      }
+      const nextSelf = revisionOf('tokens-anywhere')
+      if (nextSelf !== seenSelf) {
+        seenSelf = nextSelf
+        void placement.load().catch(() => {})
+      }
+    }), 'tokens-anywhere: routes and placement edited in Settings')
   })
-  const placement = anywherePlacement()
   // The Plugins detail page renders the account panel directly under the bundle's overview, without drilling into a row.
   ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
     name: 'plugins.bundle.config', key: PACKAGE_NAME, locale: 'tokens-anywhere',
@@ -89,6 +99,7 @@ export function apply(ctx: Context): void {
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let attempt = 0
+    let lastFocusLoad = -Infinity
     const refresh = (): void => {
       clearTimeout(timer)
       timer = undefined
@@ -107,10 +118,46 @@ export function apply(ctx: Context): void {
       attempt = 0
       refresh()
     })
+    const onPlacementChanged = (event: Event): void => {
+      if (stopped) return
+      const detail = (event as CustomEvent<unknown>).detail
+      if (isAnywherePlacementState(detail)) {
+        clearTimeout(timer)
+        timer = undefined
+        attempt = 0
+        placement.publish(detail)
+      } else {
+        void placement.load().catch(() => {})
+      }
+    }
+    const onFocus = (): void => {
+      if (stopped) return
+      const now = Date.now()
+      if (now - lastFocusLoad < PLACEMENT_FOCUS_THROTTLE_MS) return
+      lastFocusLoad = now
+      void placement.load().catch(() => {})
+    }
+    const onVisibilityChange = (): void => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') onFocus()
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener(ANYWHERE_PLACEMENT_CHANGED_EVENT, onPlacementChanged)
+      window.addEventListener('focus', onFocus)
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+    }
     return () => {
       stopped = true
       clearTimeout(timer)
       offReset()
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(ANYWHERE_PLACEMENT_CHANGED_EVENT, onPlacementChanged)
+        window.removeEventListener('focus', onFocus)
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
     }
   }, 'tokens-anywhere: load placement')
 }

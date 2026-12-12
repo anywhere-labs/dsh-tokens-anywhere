@@ -6,6 +6,22 @@ import {
 
 export type Copy = (zh: string, en: string) => string
 
+/** Custom DOM event broadcast when another surface updates placement through the Host route. */
+export const ANYWHERE_PLACEMENT_CHANGED_EVENT = 'tokens-anywhere:placement-changed'
+
+/** Whether an arbitrary value (such as a CustomEvent `detail`) is a valid {@link AnywherePlacementState}. */
+export function isAnywherePlacementState(value: unknown): value is AnywherePlacementState {
+  if (typeof value !== 'object' || value === null) return false
+  const candidate = value as Partial<AnywherePlacementState>
+  return typeof candidate.sidebar === 'boolean'
+    && typeof candidate.conversation === 'boolean'
+    && typeof candidate.writable === 'boolean'
+    && (candidate.sidebarPreference === undefined
+      || candidate.sidebarPreference === 'auto'
+      || candidate.sidebarPreference === 'shown'
+      || candidate.sidebarPreference === 'hidden')
+}
+
 /** Where the account shows besides Settings, as the plugin's configuration keeps it. */
 export type AnywherePlacementView = AnywherePlacementState
 
@@ -14,7 +30,8 @@ export interface AnywherePlacement {
   getSnapshot(): AnywherePlacementView | undefined
   subscribe(listener: () => void): () => void
   load(): Promise<void>
-  set(change: { sidebar?: boolean; conversation?: boolean }): Promise<void>
+  set(change: { sidebar?: boolean; conversation?: boolean; autoSidebar?: boolean }): Promise<void>
+  publish(state: AnywherePlacementState): void
 }
 
 /** Tells the page the routes changed in the Profile, as an edit saved in Settings → Models does; returns the disposer. */
@@ -41,19 +58,41 @@ export async function callHost<T = unknown>(path: string, body?: object): Promis
 export function anywherePlacement(): AnywherePlacement {
   let view: AnywherePlacementView | undefined
   let loading: Promise<void> | undefined
+  let rerun = false
+  let generation = 0
   const listeners = new Set<() => void>()
-  const publish = (state: AnywherePlacementState | undefined): void => {
+  const publish = (state: AnywherePlacementState | undefined, expectedGeneration?: number): void => {
     if (state === undefined) return
+    if (expectedGeneration !== undefined && expectedGeneration !== generation) return
+    if (view !== undefined
+      && view.sidebar === state.sidebar
+      && view.conversation === state.conversation
+      && view.writable === state.writable
+      && view.sidebarPreference === state.sidebarPreference) {
+      return
+    }
     view = state
     for (const listener of [...listeners]) listener()
   }
   const load = (): Promise<void> => {
-    loading ??= (async () => {
-      const reply = await callHost<AnywherePlacementState>(ANYWHERE_ACCOUNT_ROUTES.placement)
-      if (reply.result === undefined) throw new Error('placement-unavailable')
-      publish(reply.result)
-    })().finally(() => { loading = undefined })
-    return loading
+    if (loading !== undefined) {
+      rerun = true
+      return loading
+    }
+    const run = (async () => {
+      do {
+        rerun = false
+        const current = ++generation
+        const reply = await callHost<AnywherePlacementState>(ANYWHERE_ACCOUNT_ROUTES.placement)
+        if (reply.result === undefined) throw new Error('placement-unavailable')
+        publish(reply.result, current)
+      } while (rerun)
+    })().finally(() => {
+      loading = undefined
+      rerun = false
+    })
+    loading = run
+    return run
   }
   return {
     getSnapshot: () => view,
@@ -63,9 +102,14 @@ export function anywherePlacement(): AnywherePlacement {
     },
     load,
     set: async (change) => {
+      const current = ++generation
       const reply = await callHost<AnywherePlacementState>(ANYWHERE_ACCOUNT_ROUTES.placement, change)
-      publish(reply.result)
+      publish(reply.result, current)
       if (reply.error !== undefined) throw new Error(reply.error.code)
+    },
+    publish: (state) => {
+      generation += 1
+      publish(state)
     },
   }
 }

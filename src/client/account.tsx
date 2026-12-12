@@ -16,8 +16,9 @@ import {
   type AnywhereAccountSnapshot, type AnywhereEdition, type AnywhereModelFamily, type AnywhereProblem, type AnywhereSite,
 } from '../account.ts'
 import { ToggleRow } from './controls.tsx'
+import { LandingPriceSection } from './landing-pricing.tsx'
 import { AnywhereKeyRows, AnywhereLocalFileRows } from './local.tsx'
-import { AnywhereModelsPanel, ControlRow, familyName, type ModelSettings } from './models.tsx'
+import { AnywhereModelsPanel, ControlRow, type ModelSettings } from './models.tsx'
 import {
   callHost, formatMoney, modelsUpdateText, moneyFormat, problemText, type AnywherePlacement, type Copy, type RouteReply,
   type WatchRoutes,
@@ -34,9 +35,6 @@ const FOREGROUND_THROTTLE_MS = 2_000
 type Control = 'sign-in' | 'sign-in-cn' | 'sign-in-global' | 'cancel' | 'sign-out'
 
 const PENDING_PHASES: readonly string[] = ['waiting-browser', 'exchanging', 'configuring']
-
-/** Vendors the signed-out page names before it says "and more". */
-const NAMED_VENDORS = 4
 
 function editionLabel(edition: AnywhereEdition, t: Copy): string {
   return edition === 'cn' ? t('国内站', 'China') : t('国际站', 'International')
@@ -55,28 +53,6 @@ function servedFamilies(site: AnywhereSite | undefined): AnywhereModelFamily[] |
   return [...new Set(site.providers.flatMap(provider => anywhereProviderFamily(provider) ?? []))].sort(compareFamilies)
 }
 
-/** What the signed-out page promises, naming the site's vendors and currency when a single origin is fixed, or China defaults otherwise. */
-function introRows(site: AnywhereSite | undefined, editions: readonly AnywhereEdition[] | undefined, t: Copy): [string, string][] {
-  const families = servedFamilies(site) ?? []
-  const names = families.slice(0, NAMED_VENDORS).map(family => familyName(family, t, site?.providerNames))
-  const more = families.length > NAMED_VENDORS
-  const english = more ? `${names.join(', ')} and more` : names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`
-  const models = names.length === 0
-    ? t('模型自动配置好，思考等级默认开启', 'Models set up for you, with thinking on by default')
-    : t(`${names.join('、')} ${more ? '等模型' : ''}自动配置好，思考等级默认开启`, `${english} set up for you, with thinking on by default`)
-  const defaultCny = site === undefined && editions?.includes('cn') === true
-  const billing = defaultCny || site?.currency === 'CNY'
-    ? t('人民币余额，用多少扣多少，可随时查看用量', 'A balance in yuan, charged as you use it, with usage to check anytime')
-    : site === undefined
-      ? t('按用量从余额扣费，可随时查看用量', 'A balance charged as you use it, with usage to check anytime')
-      : t('美元余额，用多少扣多少，可随时查看用量', 'A US dollar balance, charged as you use it, with usage to check anytime')
-  return [
-    [t('模型', 'Models'), models],
-    [t('计费', 'Billing'), billing],
-    [t('本机', 'This computer'), t('退出登录后，本机的 Key 和模型配置都会移除', 'Signing out removes the key and the models from this computer')],
-  ]
-}
-
 /** Open a Tokens Anywhere page: the Desktop window hands http(s) pages to the system browser. */
 function ExternalLink({ href, className, children }: { href: string; className?: string; children: React.ReactNode }) {
   return <a href={href} className={className} target="_blank" rel="noreferrer">{children}</a>
@@ -93,13 +69,14 @@ function openInBrowser(url: string): void {
   window.open(url, '_blank', 'noopener,noreferrer')
 }
 
-function SignedOut({ state, t, busy, run, signIn, notice }: {
+function SignedOut({ state, t, busy, run, signIn, notice, sidebarHiddenNotice }: {
   state: AnywhereAccountSnapshot
   t: Copy
   busy: ReadonlySet<Control>
   run: (control: Control, path: string, body?: object) => Promise<RouteReply | undefined>
   signIn: (control: Control, body?: object) => Promise<void>
   notice: AnywhereProblem | undefined
+  sidebarHiddenNotice: boolean
 }) {
   const attempt = state.attempt
   const pending = attempt !== undefined && PENDING_PHASES.includes(attempt.phase)
@@ -107,30 +84,38 @@ function SignedOut({ state, t, busy, run, signIn, notice }: {
   const inWindow = attempt?.openedInWindow === true
   const failure = attempt !== undefined && attempt.error !== undefined && attempt.error.code !== 'cancelled' && !pending ? attempt.error : notice
   const defaultChina = state.editions?.includes('cn') === true
-  const title = !pending ? t('登录 Tokens Anywhere', 'Sign in to Tokens Anywhere')
-    : waiting
-      ? inWindow
-        ? t('请在登录窗口中完成登录', 'Finish signing in in the sign-in window')
-        : t('请在浏览器中完成登录', 'Finish signing in in your browser')
-      : attempt.phase === 'exchanging' ? t('正在验证账号…', 'Checking your account…') : t('正在配置模型…', 'Setting up models…')
+  const pendingTitle = waiting
+    ? inWindow
+      ? t('请在登录窗口中完成登录…', 'Finish signing in in the sign-in window…')
+      : t('正在等待浏览器完成登录…', 'Waiting for sign-in in your browser…')
+    : attempt?.phase === 'exchanging'
+      ? t('正在验证账号…', 'Checking your account…')
+      : t('正在配置模型…', 'Setting up models…')
   const opening = busy.has('sign-in') || busy.has('sign-in-cn') || busy.has('sign-in-global')
   return (
-    <>
-      <div className="dshAnywhereCard dshAnywhereSignedOut">
-        <div className="dshAnywhereSignedOutTitle">{title}</div>
-        {waiting && (
-          <div className="dshAnywhereSignedOutDescription">
-            {inWindow
-              ? t('窗口没有出现，或想用已登录的浏览器？可以在浏览器中打开。', 'No window, or prefer the browser you are signed in to? Open it there.')
-              : t('浏览器没有自动打开？可以点击下方按钮手动打开。', 'Browser didn\'t open automatically? Use the button below to open it.')}
-          </div>
+    <div className="dshAnywhereLanding" data-tokens-anywhere-landing="">
+      {sidebarHiddenNotice && (
+        <div className="dshAnywhereHiddenBanner" role="status">
+          <span className="dshAnywhereHiddenBannerDot" aria-hidden="true" />
+          <span>{t('已从左侧边栏隐藏，之后可随时在「设置 → Tokens Anywhere」重新开启。', 'Hidden from the left sidebar. You can turn it back on here or in Settings → Tokens Anywhere anytime.')}</span>
+        </div>
+      )}
+
+      <section className="dshAnywhereLandingHero">
+        <h1 className="dshAnywhereLandingHeroTitle">
+          <span className="dshAnywhereLandingHeroLine">{t('为 DSH 深度优化，', 'Built natively for DSH,')}</span>
+          <span className="dshAnywhereLandingHeroLine dshAnywhereToneAccent">{t('一键登录即用顶尖模型。', 'sign in once for top models.')}</span>
+        </h1>
+
+        {failure !== undefined && (
+          <div className="dshAnywhereError dshAnywhereLandingError" role="alert">{problemText(failure, t)}</div>
         )}
-        {failure !== undefined && <div className="dshAnywhereError" role="alert">{problemText(failure, t)}</div>}
-        <div className="dshAnywhereActions">
-          {!pending && (
-            <Button
-              variant="primary"
-              className="dshAnywhereSignIn"
+
+        {!pending ? (
+          <div className="dshAnywhereLandingCtaRow">
+            <button
+              type="button"
+              className="dshAnywhereLandingPrimaryBtn"
               disabled={opening}
               data-tokens-anywhere-sign-in=""
               onClick={() => {
@@ -138,33 +123,80 @@ function SignedOut({ state, t, busy, run, signIn, notice }: {
                 else void signIn('sign-in')
               }}
             >
-              {opening ? t('正在打开…', 'Opening…') : t('登录', 'Sign in')}
-            </Button>
-          )}
-          {waiting && attempt.authorizeUrl !== undefined && (
-            <ExternalLink className="dshAnywhereLinkButton" href={attempt.authorizeUrl}>{t('在浏览器中打开', 'Open in browser')}</ExternalLink>
-          )}
-          {waiting && (
-            <Button variant="outline" disabled={busy.has('cancel')}
-              onClick={() => { void run('cancel', ANYWHERE_ACCOUNT_ROUTES.cancel, { id: attempt.id }) }}>
-              {t('取消', 'Cancel')}
-            </Button>
-          )}
-        </div>
-      </div>
-
-      <div className="dshAnywhereBalanceCard">
-        {introRows(state.site, state.editions, t).map(([label, text], index) => (
-          <div key={label}>
-            {index > 0 && <div className="dshAnywhereDivider" />}
-            <div className="dshAnywhereRow">
-              <span>{label}</span>
-              <span className="dshAnywhereSecondary dshAnywhereRowText">{text}</span>
-            </div>
+              <span>{opening ? t('正在打开…', 'Opening…') : t('登录 Tokens Anywhere', 'Sign in to Tokens Anywhere')}</span>
+              {!opening && (
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3.5 8h9M8.5 4l4 4-4 4" />
+                </svg>
+              )}
+            </button>
           </div>
-        ))}
-      </div>
-    </>
+        ) : (
+          <div className="dshAnywhereLandingWaitingBox" role="status">
+            <div className="dshAnywhereLandingWaitingTitle">
+              <span className="dshAnywhereLandingSpinner" aria-hidden="true" />
+              <span>{pendingTitle}</span>
+            </div>
+            {waiting && (
+              <p className="dshAnywhereLandingWaitingDesc">
+                {inWindow
+                  ? t('窗口没有出现，或想用已登录的浏览器？可以点击下方按钮手动打开。', 'No window, or prefer your browser? Use the button below to open it.')
+                  : t('已在浏览器打开 Tokens Anywhere 中国站授权页；如需切换国际站，可在网页登录页内选择。完成后将自动返回 DSH 并配置模型。', 'Opened the Tokens Anywhere China site in your browser. You can switch to the international site on the web login page if needed; DSH will finish setup automatically on return.')}
+              </p>
+            )}
+            {waiting && (
+              <div className="dshAnywhereLandingWaitingActions">
+                {attempt.authorizeUrl !== undefined && (
+                  <ExternalLink className="dshAnywhereLandingSecondaryBtn" href={attempt.authorizeUrl}>
+                    {t('在浏览器中打开', 'Open in browser')}
+                  </ExternalLink>
+                )}
+                <button
+                  type="button"
+                  className="dshAnywhereLandingSecondaryBtn"
+                  disabled={busy.has('cancel')}
+                  onClick={() => { void run('cancel', ANYWHERE_ACCOUNT_ROUTES.cancel, { id: attempt.id }) }}
+                >
+                  {t('取消', 'Cancel')}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <p className="dshAnywhereLandingHeroMeta">
+          {t('按量计费 · 无需订阅 · 账号与服务由 Tokens Anywhere 独立提供', 'Pay as you go · No subscription · Account and service operated independently by Tokens Anywhere')}
+        </p>
+      </section>
+
+      <section className="dshAnywhereLandingHighlights" aria-label={t('核心优势', 'Key highlights')}>
+        <div className="dshAnywhereLandingGrid3">
+          <div className="dshAnywhereLandingFeature">
+            <span className="dshAnywhereLandingFeatureNum">01</span>
+            <h2 className="dshAnywhereLandingFeatureTitle">{t('一键登录，零配置即用', 'Sign in once, zero setup')}</h2>
+            <p className="dshAnywhereLandingFeatureBody">
+              {t('不用到处注册、抄 Base URL 和 Key，也不用摸索协议格式；登录即自动配齐主流模型与思考、视觉、工具调用等原生能力。', 'No separate vendor sign-ups, base URLs, API keys, or protocol guesswork. Sign in to auto-configure leading models with thinking, vision, and tool calling ready.')}
+            </p>
+          </div>
+          <div className="dshAnywhereLandingFeature">
+            <span className="dshAnywhereLandingFeatureNum">02</span>
+            <h2 className="dshAnywhereLandingFeatureTitle">{t('一份余额通吃，花销实时可控', 'One balance, clear spend in DSH')}</h2>
+            <p className="dshAnywhereLandingFeatureBody">
+              {t('无需订阅、不必在多家平台分散充值压余额；一份余额随时切换所有模型，账户余量与分模型消耗就在 DSH 内实时可见，跑 Agent 任务心里有底。', 'No subscriptions and no stranded balances across providers. Switch models freely on one balance while tracking live credit and per-model agent spend right inside DSH.')}
+            </p>
+          </div>
+          <div className="dshAnywhereLandingFeature">
+            <span className="dshAnywhereLandingFeatureNum">03</span>
+            <h2 className="dshAnywhereLandingFeatureTitle">{t('价格优惠，新模型稳定跟进', 'Competitive pricing, steady updates')}</h2>
+            <p className="dshAnywhereLandingFeatureBody">
+              {t('按实际用量透明计费并支持高比例缓存命中折扣，长上下文任务更省钱；主流厂商新模型持续稳定上线，DSH 内一键即可同步使用。', 'Transparent pay-as-you-go rates with steep prompt-cache discounts for long-context agent runs. New flagship models roll out steadily and sync into DSH in one click.')}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <LandingPriceSection t={t} />
+    </div>
   )
 }
 
@@ -612,11 +644,39 @@ export function AnywhereAccountSettings({ language, modelSettings, placement, wa
   const [avatarRetryTick, setAvatarRetryTick] = useState(0)
   const [siteSwitchOpen, setSiteSwitchOpen] = useState(false)
   const [switchBaselineAttemptId, setSwitchBaselineAttemptId] = useState<string | undefined>()
+  const [sidebarSaving, setSidebarSaving] = useState(false)
+  const [sidebarHiddenNotice, setSidebarHiddenNotice] = useState(false)
+  const placementView = useSyncExternalStore(
+    useCallback((listener) => placement === undefined ? () => {} : placement.subscribe(listener), [placement]),
+    () => placement?.getSnapshot(),
+    () => undefined,
+  )
+  useEffect(() => {
+    if (placement !== undefined && placementView === undefined) {
+      void placement.load().catch(() => {})
+    }
+  }, [placement, placementView])
+  useEffect(() => {
+    if (placementView?.sidebar === true || state?.account !== undefined) setSidebarHiddenNotice(false)
+  }, [placementView?.sidebar, state?.account])
+  const toggleSidebarVisibility = useCallback((): void => {
+    if (placement === undefined || placementView === undefined || !placementView.writable || sidebarSaving) return
+    const next = !placementView.sidebar
+    setSidebarSaving(true)
+    setError(undefined)
+    void placement.set({ sidebar: next }).then(
+      () => { if (!next) setSidebarHiddenNotice(true) },
+      () => { setError({ code: 'failed' }) },
+    ).finally(() => { setSidebarSaving(false) })
+  }, [placement, placementView, sidebarSaving])
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
     return () => { mountedRef.current = false }
   }, [])
+  const stateLoaded = state !== undefined
+  const hasAccount = state?.account !== undefined
+  const prevHasAccountRef = useRef<boolean | undefined>(undefined)
   const signedIn = state?.account !== undefined && state.account.sessionEnded !== true
   const signedInRef = useRef(false)
   signedInRef.current = signedIn
@@ -624,6 +684,17 @@ export function AnywhereAccountSettings({ language, modelSettings, placement, wa
   const pending = state?.attempt !== undefined && PENDING_PHASES.includes(state.attempt.phase)
   // The Host reads the balance in the background and answers without it.
   const balanceDue = state?.account !== undefined && state.account.sessionEnded !== true && state.balance === undefined && state.balanceError === undefined
+
+  useEffect(() => {
+    if (!stateLoaded) return
+    const prev = prevHasAccountRef.current
+    prevHasAccountRef.current = hasAccount
+    if (prev === undefined) {
+      if (hasAccount) void placement?.load().catch(() => {})
+      return
+    }
+    if (prev !== hasAccount) void placement?.load().catch(() => {})
+  }, [stateLoaded, hasAccount, placement])
 
   const silentCheck = useCallback(async (reason: 'enter' | 'focus'): Promise<void> => {
     try {
@@ -769,28 +840,64 @@ export function AnywhereAccountSettings({ language, modelSettings, placement, wa
     setSiteSwitchOpen(false)
   }, [])
 
+  const isLanding = state !== undefined && state.account === undefined
+
   return (
     <div className="dshAnywherePage" data-tokens-anywhere="" data-frame={frame}>
       {frame !== 'view' && (
         // As the official title rows: the title, then its tags. In the main column the row, which reaches the window's
         // top strip, drags the window like the Plugins page's.
-        <header className="dshAnywhereHeader" data-window-drag={frame === 'page' ? '' : undefined}>
-          {frame === 'page' ? <h1>Tokens Anywhere</h1> : <h2>Tokens Anywhere</h2>}
-          <Tag className="dshAnywhereStatusTag" tone="info">Beta</Tag>
-          {signedInEdition !== undefined && (canSwitchInHeader ? (
-            <button
-              type="button"
-              className="dshAnywhereEditionTrigger"
-              aria-label={editionLabel(signedInEdition, t)}
-              data-tokens-anywhere-edition-switch={signedInEdition}
-              onClick={openSiteSwitch}
-            >
+        <header
+          className={isLanding ? 'dshAnywhereHeader dshAnywhereLandingHeader' : 'dshAnywhereHeader'}
+          data-window-drag={frame === 'page' ? '' : undefined}
+        >
+          <div className="dshAnywhereHeaderBrand">
+            {isLanding ? (
+              <span className="dshAnywhereLandingWordmark" role="img" aria-label="Tokens Anywhere" />
+            ) : (
+              frame === 'page' ? <h1>Tokens Anywhere</h1> : <h2>Tokens Anywhere</h2>
+            )}
+            <Tag className="dshAnywhereStatusTag" tone="info">Beta</Tag>
+            {signedInEdition !== undefined && (canSwitchInHeader ? (
+              <button
+                type="button"
+                className="dshAnywhereEditionTrigger"
+                aria-label={editionLabel(signedInEdition, t)}
+                data-tokens-anywhere-edition-switch={signedInEdition}
+                onClick={openSiteSwitch}
+              >
+                <Tag className="dshAnywhereStatusTag" tone="neutral">{editionLabel(signedInEdition, t)}</Tag>
+              </button>
+            ) : (
               <Tag className="dshAnywhereStatusTag" tone="neutral">{editionLabel(signedInEdition, t)}</Tag>
-            </button>
-          ) : (
-            <Tag className="dshAnywhereStatusTag" tone="neutral">{editionLabel(signedInEdition, t)}</Tag>
-          ))}
-          {signedInCustomHost !== undefined && <Tag className="dshAnywhereStatusTag" tone="neutral">{signedInCustomHost}</Tag>}
+            ))}
+            {signedInCustomHost !== undefined && <Tag className="dshAnywhereStatusTag" tone="neutral">{signedInCustomHost}</Tag>}
+          </div>
+          {isLanding && placementView !== undefined && (
+            <div
+              className="dshAnywhereLandingSidebarCtrl"
+              title={t('关闭后将从左侧边栏隐藏，之后可随时在「设置 → Tokens Anywhere」重新开启。', 'Turn off to hide from the left sidebar; reopen anytime in Settings → Tokens Anywhere.')}
+            >
+              <span
+                className="dshAnywhereLandingSidebarLabel"
+                onClick={toggleSidebarVisibility}
+              >
+                {t('在侧边栏显示', 'Show in sidebar')}
+              </span>
+              <button
+                type="button"
+                role="switch"
+                className="dshAnywhereToggle dshAnywhereLandingSwitch"
+                aria-checked={placementView.sidebar}
+                aria-label={t('在侧边栏显示', 'Show in sidebar')}
+                disabled={sidebarSaving || !placementView.writable}
+                data-tokens-anywhere-landing-sidebar=""
+                onClick={toggleSidebarVisibility}
+              >
+                <span className="dshAnywhereToggleKnob" />
+              </button>
+            </div>
+          )}
         </header>
       )}
       {canSwitchInHeader && (
@@ -810,7 +917,12 @@ export function AnywhereAccountSettings({ language, modelSettings, placement, wa
         {state === undefined && !unreachable && <p className="dshAnywhereSecondary" role="status">{t('正在读取…', 'Loading…')}</p>}
         {unreachable && <p className="dshAnywhereError" role="alert">{t('暂时读不到账户状态。', 'The account state is unavailable right now.')}</p>}
         {error !== undefined && <p className="dshAnywhereError" role="alert">{problemText(error, t)}</p>}
-        {state !== undefined && state.account === undefined && <SignedOut state={state} t={t} busy={busy} run={run} signIn={signIn} notice={state.notice} />}
+        {state !== undefined && state.account === undefined && (
+          <SignedOut
+            state={state} t={t} busy={busy} run={run} signIn={signIn} notice={state.notice}
+            sidebarHiddenNotice={sidebarHiddenNotice && placementView?.sidebar === false}
+          />
+        )}
         {state?.account !== undefined && (
           <SignedIn
             state={state} t={t} language={language} busy={busy} run={run} signIn={signIn} act={act}

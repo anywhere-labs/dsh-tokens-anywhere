@@ -14,8 +14,8 @@ export const name = 'tokens-anywhere'
 
 /** The page changes these, so a change never reloads the plugin. */
 export interface Config {
-  /** An entry in the left sidebar that opens the page. */
-  sidebar: Volatile<boolean>
+  /** An entry in the left sidebar that opens the page; absent, shown once signed in. */
+  sidebar: Volatile<boolean | undefined>
   /** A View tab beside every conversation. */
   conversation: Volatile<boolean>
   /** Keep the account's key in DSH's credentials document, where its model routes read it. */
@@ -29,7 +29,7 @@ export interface Config {
 }
 
 export const Config = z.object({
-  sidebar: z.boolean().default(true).volatile().description('Show Tokens Anywhere in the left sidebar.'),
+  sidebar: z.boolean().volatile().description('Show Tokens Anywhere in the left sidebar; unset, shown automatically after sign-in.'),
   conversation: z.boolean().default(false).volatile().description('Show Tokens Anywhere beside every conversation.'),
   storeKey: z.boolean().default(true).volatile().description('Keep the account\'s key in the credentials file.'),
   writeModels: z.boolean().default(true).volatile().description('Write the account\'s models into the Profile configuration.'),
@@ -44,6 +44,6 @@ export function apply(ctx: Context, config: Config): void {
   })
   const settings = new AnywhereSettings(ctx, config)
   installUninstallCleanup(ctx)
-  installAnywhereAccount(ctx, settings)
-  installAnywherePlacement(ctx, settings)
+  const { isSignedIn } = installAnywhereAccount(ctx, settings)
+  installAnywherePlacement(ctx, settings, isSignedIn)
 }
