@@ -117,9 +117,7 @@ function SignedOut({ state, t, language, busy, run, signIn, notice }: {
   const signingInEdition = state.editions !== undefined ? originEdition(state.origin) : undefined
   const zh = language.startsWith('zh')
   const multiEdition = state.editions !== undefined && state.editions.length > 0
-  const tokensHref = `${multiEdition ? TOKENS_ANYWHERE_ORIGIN : state.origin}/`
-  const tokensLink = <ExternalLink className="dshAnywhereInlineLink" href={tokensHref}>Tokens Anywhere</ExternalLink>
-  const title = !pending ? (zh ? <>登录 {tokensLink}</> : <>Sign in to {tokensLink}</>)
+  const title = !pending ? t('登录 Tokens Anywhere', 'Sign in to Tokens Anywhere')
     : waiting
       ? inWindow
         ? signingInEdition === 'cn'
