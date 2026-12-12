@@ -80,17 +80,19 @@ export function anywherePlacement(): AnywherePlacement {
       return loading
     }
     const run = (async () => {
-      do {
+      try {
+        do {
+          rerun = false
+          const current = ++generation
+          const reply = await callHost<AnywherePlacementState>(ANYWHERE_ACCOUNT_ROUTES.placement)
+          if (reply.result === undefined) throw new Error('placement-unavailable')
+          publish(reply.result, current)
+        } while (rerun)
+      } finally {
+        loading = undefined
         rerun = false
-        const current = ++generation
-        const reply = await callHost<AnywherePlacementState>(ANYWHERE_ACCOUNT_ROUTES.placement)
-        if (reply.result === undefined) throw new Error('placement-unavailable')
-        publish(reply.result, current)
-      } while (rerun)
-    })().finally(() => {
-      loading = undefined
-      rerun = false
-    })
+      }
+    })()
     loading = run
     return run
   }
