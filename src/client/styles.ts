@@ -21,6 +21,16 @@ const CSS = `
 .dshAnywhereHeader h2 { margin: 0; font-size: 22px; font-weight: 600; line-height: 1.35; }
 /* The official status tag size: beside a larger title, the capsule's own line box shows. */
 .dshAnywhereStatusTag { height: 18px; padding: 0 7px; font-size: 10px; line-height: 1; }
+/* Subtle edition badge trigger in Settings header: visually identical to a plain tag at rest. */
+.dshAnywhereEditionTrigger {
+  display: inline-flex; align-items: center; margin: 0; padding: 0; border: 0;
+  border-radius: 999px; background: transparent; font: inherit; line-height: 0; cursor: pointer;
+}
+.dshAnywhereEditionTrigger:hover .dshAnywhereStatusTag { opacity: .8; }
+.dshAnywhereEditionTrigger:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
 .dshAnywhereError {
   margin: 0; padding: 10px 12px; border-radius: 8px; font-size: 12px; line-height: 1.55;
   color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
@@ -184,6 +194,9 @@ const CSS = `
   corner-shape: round;
   background: transparent;
   box-shadow: none;
+}
+.dshAnywhereSwitchDialog[role="dialog"] {
+  width: min(calc(100vw - 32px), 380px);
 }
 [data-anywhere-login-ui] {
   --au-font-sans: "HarmonyOS Sans SC", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -364,6 +377,36 @@ body[data-ds-dark-theme] [data-anywhere-login-ui],
   line-height: 1.5;
   text-align: center;
   color: var(--au-destructive);
+}
+.dshAnywhereSwitchFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.dshAnywhereSwitchPending {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--au-border);
+  border-radius: 16px;
+  background: var(--au-surface-raised);
+  text-align: center;
+}
+.dshAnywhereSwitchStatus {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--au-foreground);
+}
+.dshAnywhereSwitchActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
 }
 .dshAnywhereAmountColumn { display: flex; flex-direction: column; align-items: flex-end; }
 .dshAnywhereAmount { font-size: 18px; font-weight: 510; line-height: 28px; }

@@ -347,6 +347,8 @@ export interface AnywhereAccountSnapshot {
   readonly origin: string
   /** The editions offered before sign-in when no development override fixes a single origin. */
   readonly editions?: readonly AnywhereEdition[]
+  /** Whether a signed-in production account can switch between the China and international sites. */
+  readonly canSwitchEdition?: boolean
   /** What that Tokens Anywhere says of itself, once read: its currency and the providers it serves. */
   readonly site?: AnywhereSite
   readonly attempt?: {

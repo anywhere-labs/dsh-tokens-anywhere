@@ -273,16 +273,27 @@ export class AnywhereModels {
    * Read the list with the key, and bring the routes in line with it.
    * @returns the routes as they now stand.
    */
-  async load(origin: string, apiKey: string, signal: AbortSignal): Promise<Record<string, PiAiRoute>> {
+  async load(
+    origin: string,
+    apiKey: string,
+    signal: AbortSignal,
+    options?: { readonly resetCustom?: boolean; readonly requireModels?: boolean },
+  ): Promise<Record<string, PiAiRoute>> {
+    let nextInputs: CatalogInputs
     try {
-      this.inputs = await readCatalogInputs(origin, apiKey, signal)
-      this.origin = origin
-      this.error = undefined
-      this.pendingUpdate = undefined
+      nextInputs = await readCatalogInputs(origin, apiKey, signal)
     } catch (error) {
-      this.error = anywhereProblem(error)
+      if (this.origin === undefined || this.origin === origin) this.error = anywhereProblem(error)
       throw error
     }
+    if (options?.requireModels === true && !this.plan(nextInputs).some(model => model.route !== undefined)) {
+      throw new AnywhereError('no-models')
+    }
+    this.inputs = nextInputs
+    this.origin = origin
+    this.error = undefined
+    this.pendingUpdate = undefined
+    if (options?.resetCustom === true) await this.saveRecord({ custom: false })
     return this.follow()
   }
 

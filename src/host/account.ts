@@ -13,7 +13,7 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import { credentialKey, credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import type { SettingsForms } from '@deepseek-ai/dsh-settings'
 import {
-  ANYWHERE_ACCOUNT_ROUTES, ANYWHERE_API_KEY_REF, ANYWHERE_EDITIONS, TOKENS_ANYWHERE_ORIGIN, TOKENS_ANYWHERE_ORIGINS,
+  ANYWHERE_ACCOUNT_ROUTES, ANYWHERE_API_KEY_REF, ANYWHERE_EDITIONS, TOKENS_ANYWHERE_CN_ORIGIN, TOKENS_ANYWHERE_ORIGINS,
   TOKENS_ANYWHERE_URL_VARIABLE, beijingDates, isProductionTokensOrigin, sanitizeAvatarUrl, tokensAnywhereOverride,
   type AnywhereAccountSnapshot, type AnywhereCurrency, type AnywhereEdition, type AnywhereMoneyDisplay, type AnywhereProblem,
   type AnywhereSignInPhase, type AnywhereSite, type AnywhereUsageRows,
@@ -299,7 +299,7 @@ export class AnywhereAccount {
     private readonly local: LocalFiles = WRITE_ALL,
     private readonly currency: CurrencyChoice = FOLLOW_ACCOUNT,
     /** Fixed to `origin` alone (development override or tests) rather than offering both production editions. */
-    private readonly singleOrigin = origin !== TOKENS_ANYWHERE_ORIGIN,
+    private readonly singleOrigin = !isProductionTokensOrigin(origin),
   ) {
     this.models = new AnywhereModels(
       credentials, settings, () => local.storeKey() && local.writeModels(), () => local.geminiNative(),
@@ -412,6 +412,7 @@ export class AnywhereAccount {
     return {
       origin,
       ...(account === undefined && !this.singleOrigin ? { editions: ANYWHERE_EDITIONS } : {}),
+      ...(account !== undefined && !this.singleOrigin && isProductionTokensOrigin(account.origin) ? { canSwitchEdition: true } : {}),
       ...(site === undefined ? {} : { site }),
       ...(attempt === undefined ? {} : { attempt: {
         id: attempt.id, phase: attempt.phase,
@@ -573,6 +574,9 @@ export class AnywhereAccount {
     let tokens: { refreshToken: string } | undefined
     let stored = false
     try {
+      const previousAccount = await this.account()
+      const previousRefresh = this.refreshToken
+      const switchingSite = previousAccount !== undefined && previousAccount.origin !== origin
       attempt.phase = 'exchanging'
       const set = await exchangeTokensCode(origin, result.code, callback.verifier, callback.redirectUri, signal)
       tokens = set
@@ -583,11 +587,9 @@ export class AnywhereAccount {
       const currency = this.siteOf(origin)?.currency
 
       attempt.phase = 'configuring'
-      await this.models.load(origin, key.secret, signal)
+      await this.models.load(origin, key.secret, signal, { requireModels: true, resetCustom: switchingSite })
       this.modelsCheckedAt = Date.now()
       this.modelsCheckFailedAt = undefined
-      // The user may have switched every model off before: that is no reason to refuse the sign-in.
-      if (!this.models.listsModels()) throw new AnywhereError('no-models')
       if (this.local.storeKey()) await this.credentials.set(credentialRef(ANYWHERE_API_KEY_REF), key.secret)
       const sealed = await this.shell.seal(set.refreshToken)
       const record: AccountRecord = {
@@ -605,10 +607,15 @@ export class AnywhereAccount {
       this.memoryOnly = false
       this.balance = undefined
       this.balanceError = undefined
+      this.balancePending = undefined
       this.profileCheckedAt = Date.now()
       this.profileFailedAt = undefined
       this.profilePending = undefined
       this.localCurrency = undefined
+      if (switchingSite) this.yuanRate = undefined
+      if (previousAccount !== undefined && previousRefresh !== undefined && (switchingSite || previousRefresh !== set.refreshToken)) {
+        void revokeTokens(previousAccount.origin, previousRefresh, AbortSignal.timeout(10_000))
+      }
       this.finish(attempt, 'succeeded')
       this.schedule()
       void this.refreshBalance(record)
@@ -853,16 +860,28 @@ export class AnywhereAccount {
   }
 
   private refreshBalance(account: AccountRecord): Promise<void> {
-    this.balancePending ??= (async () => {
+    if (this.balancePending !== undefined) return this.balancePending
+    const done: Promise<void> = (async () => {
       const api = this.api(account.origin)
       const signal = this.lifetime.signal
+      const isCurrent = async (): Promise<boolean> => {
+        const latest = await this.account()
+        return latest !== undefined && latest.origin === account.origin && latest.connectedAt === account.connectedAt
+      }
       // How amounts read never holds the balance back: the site's currency, then for dollars the account's preference
       // and the day's rate. The China site keeps yuan and has neither.
       const display = this.readSite(account.origin).then(async () => {
+        if (!await isCurrent()) return
         const siteCurrency = this.siteOf(account.origin)?.currency
-        if (siteCurrency !== undefined && siteCurrency !== account.currency) await this.updateAccount(current => ({ ...current, currency: siteCurrency }))
+        if (siteCurrency !== undefined && siteCurrency !== account.currency) {
+          await this.updateAccount(current => current.origin === account.origin && current.connectedAt === account.connectedAt
+            ? { ...current, currency: siteCurrency }
+            : current)
+        }
         if ((siteCurrency ?? account.currency ?? 'USD') !== 'USD') return
-        const preference = api.preferences(signal).then((value) => { this.localCurrency = value.localCurrency }, () => {})
+        const preference = api.preferences(signal).then(async (value) => {
+          if (await isCurrent()) this.localCurrency = value.localCurrency
+        }, () => {})
         const known = this.yuanRate?.origin === account.origin ? this.yuanRate : undefined
         const rate = known !== undefined && Date.now() - known.checkedAt < RATE_MAX_AGE_MS ? Promise.resolve() : readYuanRate(account.origin, signal).then(
           (value) => { this.yuanRate = { origin: account.origin, rate: value, checkedAt: Date.now() } },
@@ -872,14 +891,17 @@ export class AnywhereAccount {
       }).catch(() => {})
       try {
         const balance = await api.balance(signal)
-        this.balance = { ...balance, checkedAt: new Date(Date.now()).toISOString() }
-        this.balanceError = undefined
+        if (await isCurrent()) {
+          this.balance = { ...balance, checkedAt: new Date(Date.now()).toISOString() }
+          this.balanceError = undefined
+        }
       } catch (error) {
-        this.balanceError = anywhereProblem(error)
+        if (await isCurrent()) this.balanceError = anywhereProblem(error)
       }
       await display
-    })().finally(() => { this.balancePending = undefined })
-    return this.balancePending
+    })().finally(() => { if (this.balancePending === done) this.balancePending = undefined })
+    this.balancePending = done
+    return done
   }
 
   /** What a Tokens Anywhere said of itself when last asked, if it was this origin. */
@@ -1102,7 +1124,7 @@ export function installAnywhereAccount(ctx: Context, settings: AnywhereSettings)
   ctx.inject(['connection', 'credentials', 'settings'], (inner) => {
     const override = process.env[TOKENS_ANYWHERE_URL_VARIABLE]
     const overridden = tokensAnywhereOverride(override)
-    const origin = overridden ?? TOKENS_ANYWHERE_ORIGIN
+    const origin = overridden ?? TOKENS_ANYWHERE_CN_ORIGIN
     if (override !== undefined && override.trim() !== '' && overridden === undefined) {
       console.warn(`[tokens-anywhere] ${TOKENS_ANYWHERE_URL_VARIABLE} is not HTTPS or local HTTP; using ${origin}`)
     }

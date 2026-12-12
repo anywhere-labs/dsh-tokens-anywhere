@@ -55,15 +55,8 @@ function servedFamilies(site: AnywhereSite | undefined): AnywhereModelFamily[] |
   return [...new Set(site.providers.flatMap(provider => anywhereProviderFamily(provider) ?? []))].sort(compareFamilies)
 }
 
-/** What the signed-out page promises, naming the site's vendors and currency when a single origin is fixed, or both editions otherwise. */
+/** What the signed-out page promises, naming the site's vendors and currency when a single origin is fixed, or China defaults otherwise. */
 function introRows(site: AnywhereSite | undefined, editions: readonly AnywhereEdition[] | undefined, t: Copy): [string, string][] {
-  if (editions !== undefined && editions.length > 1) {
-    return [
-      [t('模型', 'Models'), t('自动配置所选站点的对话模型，思考等级默认开启', 'Chat models from the site you choose are set up for you, with thinking on by default')],
-      [t('计费', 'Billing'), t('国内站和国际站分别独立计费，按用量扣费，两站账号与余额互不相通', 'China and international sites are billed separately by usage; accounts and balances are not shared')],
-      [t('本机', 'This computer'), t('退出登录后，本机的 Key 和模型配置都会移除', 'Signing out removes the key and the models from this computer')],
-    ]
-  }
   const families = servedFamilies(site) ?? []
   const names = families.slice(0, NAMED_VENDORS).map(family => familyName(family, t, site?.providerNames))
   const more = families.length > NAMED_VENDORS
@@ -71,10 +64,11 @@ function introRows(site: AnywhereSite | undefined, editions: readonly AnywhereEd
   const models = names.length === 0
     ? t('模型自动配置好，思考等级默认开启', 'Models set up for you, with thinking on by default')
     : t(`${names.join('、')} ${more ? '等模型' : ''}自动配置好，思考等级默认开启`, `${english} set up for you, with thinking on by default`)
-  const billing = site === undefined
-    ? t('按用量从余额扣费，可随时查看用量', 'A balance charged as you use it, with usage to check anytime')
-    : site.currency === 'CNY'
-      ? t('人民币余额，用多少扣多少，可随时查看用量', 'A balance in yuan, charged as you use it, with usage to check anytime')
+  const defaultCny = site === undefined && editions?.includes('cn') === true
+  const billing = defaultCny || site?.currency === 'CNY'
+    ? t('人民币余额，用多少扣多少，可随时查看用量', 'A balance in yuan, charged as you use it, with usage to check anytime')
+    : site === undefined
+      ? t('按用量从余额扣费，可随时查看用量', 'A balance charged as you use it, with usage to check anytime')
       : t('美元余额，用多少扣多少，可随时查看用量', 'A US dollar balance, charged as you use it, with usage to check anytime')
   return [
     [t('模型', 'Models'), models],
@@ -99,51 +93,27 @@ function openInBrowser(url: string): void {
   window.open(url, '_blank', 'noopener,noreferrer')
 }
 
-function SignedOut({ state, t, language, busy, run, signIn, notice }: {
+function SignedOut({ state, t, busy, run, signIn, notice }: {
   state: AnywhereAccountSnapshot
   t: Copy
-  language: string
   busy: ReadonlySet<Control>
   run: (control: Control, path: string, body?: object) => Promise<RouteReply | undefined>
   signIn: (control: Control, body?: object) => Promise<void>
   notice: AnywhereProblem | undefined
 }) {
-  const [sitePickerOpen, setSitePickerOpen] = useState(false)
   const attempt = state.attempt
   const pending = attempt !== undefined && PENDING_PHASES.includes(attempt.phase)
   const waiting = attempt?.phase === 'waiting-browser'
   const inWindow = attempt?.openedInWindow === true
   const failure = attempt !== undefined && attempt.error !== undefined && attempt.error.code !== 'cancelled' && !pending ? attempt.error : notice
-  const signingInEdition = state.editions !== undefined ? originEdition(state.origin) : undefined
-  const zh = language.startsWith('zh')
-  const multiEdition = state.editions !== undefined && state.editions.length > 0
+  const defaultChina = state.editions?.includes('cn') === true
   const title = !pending ? t('登录 Tokens Anywhere', 'Sign in to Tokens Anywhere')
     : waiting
       ? inWindow
-        ? signingInEdition === 'cn'
-          ? t('请在登录窗口中完成国内站登录', 'Finish signing in to the China site')
-          : signingInEdition === 'global'
-            ? t('请在登录窗口中完成国际站登录', 'Finish signing in to the international site')
-            : t('请在登录窗口中完成登录', 'Finish signing in in the sign-in window')
-        : signingInEdition === 'cn'
-          ? t('请在浏览器中完成国内站登录', 'Finish signing in to the China site in your browser')
-          : signingInEdition === 'global'
-            ? t('请在浏览器中完成国际站登录', 'Finish signing in to the international site in your browser')
-            : t('请在浏览器中完成登录', 'Finish signing in in your browser')
+        ? t('请在登录窗口中完成登录', 'Finish signing in in the sign-in window')
+        : t('请在浏览器中完成登录', 'Finish signing in in your browser')
       : attempt.phase === 'exchanging' ? t('正在验证账号…', 'Checking your account…') : t('正在配置模型…', 'Setting up models…')
   const opening = busy.has('sign-in') || busy.has('sign-in-cn') || busy.has('sign-in-global')
-  useEffect(() => {
-    if (pending) setSitePickerOpen(false)
-  }, [pending])
-  const openSitePicker = (): void => {
-    setSitePickerOpen(true)
-  }
-  const closeSitePicker = (): void => {
-    if (opening) return
-    setSitePickerOpen(false)
-  }
-  const modalOpen = sitePickerOpen && !pending && multiEdition
-  const modalTitle = t('登录 Tokens Anywhere', 'Sign in to Tokens Anywhere')
   return (
     <>
       <div className="dshAnywhereCard dshAnywhereSignedOut">
@@ -155,7 +125,7 @@ function SignedOut({ state, t, language, busy, run, signIn, notice }: {
               : t('浏览器没有自动打开？可以点击下方按钮手动打开。', 'Browser didn\'t open automatically? Use the button below to open it.')}
           </div>
         )}
-        {failure !== undefined && !modalOpen && <div className="dshAnywhereError" role="alert">{problemText(failure, t)}</div>}
+        {failure !== undefined && <div className="dshAnywhereError" role="alert">{problemText(failure, t)}</div>}
         <div className="dshAnywhereActions">
           {!pending && (
             <Button
@@ -164,11 +134,11 @@ function SignedOut({ state, t, language, busy, run, signIn, notice }: {
               disabled={opening}
               data-tokens-anywhere-sign-in=""
               onClick={() => {
-                if (multiEdition) openSitePicker()
+                if (defaultChina) void signIn('sign-in-cn', { edition: 'cn' })
                 else void signIn('sign-in')
               }}
             >
-              {busy.has('sign-in') ? t('正在打开…', 'Opening…') : t('登录', 'Sign in')}
+              {opening ? t('正在打开…', 'Opening…') : t('登录', 'Sign in')}
             </Button>
           )}
           {waiting && attempt.authorizeUrl !== undefined && (
@@ -183,70 +153,6 @@ function SignedOut({ state, t, language, busy, run, signIn, notice }: {
         </div>
       </div>
 
-      {multiEdition && (
-        <Modal
-          open={modalOpen}
-          onClose={closeSitePicker}
-          headless
-          backdropBlur={false}
-          title={modalTitle}
-          className="dshAnywhereLoginDialog"
-        >
-          <div className="dshAnywhereLoginModal" data-anywhere-login-ui="" data-tokens-anywhere-site-modal="">
-            <div className="dshAnywhereLoginHeader">
-              <h2 className="dshAnywhereLoginTitle">
-                {zh
-                  ? <>登录 <span className="dshAnywhereWordmark">Tokens Anywhere</span></>
-                  : <>Sign in to <span className="dshAnywhereWordmark">Tokens Anywhere</span></>}
-              </h2>
-              <button
-                type="button"
-                className="dshAnywhereLoginClose"
-                aria-label={t('关闭', 'Close')}
-                disabled={opening}
-                onClick={closeSitePicker}
-              >
-                <IconCloseOutlineRegular size={16} />
-              </button>
-            </div>
-
-            <div className="dshAnywhereLoginSites">
-              {state.editions!.map((edition) => {
-                const control: Control = edition === 'cn' ? 'sign-in-cn' : 'sign-in-global'
-                const isGlobal = edition === 'global'
-                const label = isGlobal
-                  ? t('国际版（中国大陆以外地区）', 'Global (Outside Mainland China)')
-                  : t('中国版（中国大陆地区）', 'China (Mainland China)')
-                const caption = isGlobal
-                  ? t('汇聚全球前沿模型', 'Frontier global models')
-                  : t('连接国内顶尖模型', 'Leading China models')
-                return (
-                  <button
-                    key={edition}
-                    type="button"
-                    className="dshAnywhereLoginSplitBtn"
-                    disabled={opening}
-                    data-tokens-anywhere-site={edition}
-                    onClick={() => { void signIn(control, { edition }) }}
-                  >
-                    <span className="dshAnywhereLoginSplitLabel">
-                      {busy.has(control) ? t('正在打开…', 'Opening…') : label}
-                    </span>
-                    <span className="dshAnywhereLoginSplitCaption" data-tokens-anywhere-site-caption={edition}>
-                      {caption}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-
-            {failure !== undefined && (
-              <p className="dshAnywhereLoginError" role="alert">{problemText(failure, t)}</p>
-            )}
-          </div>
-        </Modal>
-      )}
-
       <div className="dshAnywhereBalanceCard">
         {introRows(state.site, state.editions, t).map(([label, text], index) => (
           <div key={label}>
@@ -259,6 +165,122 @@ function SignedOut({ state, t, language, busy, run, signIn, notice }: {
         ))}
       </div>
     </>
+  )
+}
+
+/**
+ * Hidden site-switch dialog opened from the Settings header's edition badge: prompts simply whether to leave/return to
+ * the China site, while keeping the existing session intact if cancelled or if sign-in fails.
+ */
+function SiteSwitchModal({ open, currentEdition, attempt, initialAttemptId, t, busy, onClose, run, signIn }: {
+  open: boolean
+  currentEdition: AnywhereEdition
+  attempt: AnywhereAccountSnapshot['attempt']
+  initialAttemptId: string | undefined
+  t: Copy
+  busy: ReadonlySet<Control>
+  onClose: () => void
+  run: (control: Control, path: string, body?: object) => Promise<RouteReply | undefined>
+  signIn: (control: Control, body?: object) => Promise<void>
+}) {
+  const targetEdition: AnywhereEdition = currentEdition === 'cn' ? 'global' : 'cn'
+  const targetControl: Control = targetEdition === 'global' ? 'sign-in-global' : 'sign-in-cn'
+  const activeAttempt = attempt !== undefined && attempt.id !== initialAttemptId ? attempt : undefined
+  const switching = activeAttempt !== undefined && PENDING_PHASES.includes(activeAttempt.phase)
+  const waiting = activeAttempt?.phase === 'waiting-browser'
+  const finishing = activeAttempt?.phase === 'exchanging' || activeAttempt?.phase === 'configuring'
+  const opening = busy.has(targetControl)
+  const failure = activeAttempt !== undefined && activeAttempt.error !== undefined && activeAttempt.error.code !== 'cancelled' && !switching
+    ? activeAttempt.error
+    : undefined
+
+  useEffect(() => {
+    if (open && activeAttempt?.phase === 'succeeded') onClose()
+  }, [open, activeAttempt?.phase, onClose])
+
+  const handleClose = (): void => {
+    if (opening || finishing) return
+    if (waiting && activeAttempt !== undefined) {
+      void run('cancel', ANYWHERE_ACCOUNT_ROUTES.cancel, { id: activeAttempt.id })
+    }
+    onClose()
+  }
+
+  const promptTitle = currentEdition === 'cn'
+    ? t('是否退出中国站？', 'Leave the China site?')
+    : t('是否切回中国站？', 'Return to the China site?')
+  const statusText = waiting
+    ? activeAttempt.openedInWindow === true
+      ? t('请在登录窗口中完成登录', 'Finish signing in in the sign-in window')
+      : t('请在浏览器中完成登录', 'Finish signing in in your browser')
+    : activeAttempt?.phase === 'exchanging'
+      ? t('正在验证账号…', 'Checking your account…')
+      : t('正在配置模型…', 'Setting up models…')
+
+  return (
+    <Modal
+      open={open}
+      onClose={handleClose}
+      headless
+      backdropBlur={false}
+      title={promptTitle}
+      className="dshAnywhereLoginDialog dshAnywhereSwitchDialog"
+    >
+      <div className="dshAnywhereLoginModal" data-anywhere-login-ui="" data-tokens-anywhere-site-switch-modal="">
+        <div className="dshAnywhereLoginHeader">
+          <h2 className="dshAnywhereLoginTitle">{promptTitle}</h2>
+          <button
+            type="button"
+            className="dshAnywhereLoginClose"
+            aria-label={t('关闭', 'Close')}
+            disabled={opening || finishing}
+            onClick={handleClose}
+          >
+            <IconCloseOutlineRegular size={16} />
+          </button>
+        </div>
+
+        {switching ? (
+          <div className="dshAnywhereSwitchPending" role="status">
+            <div className="dshAnywhereSwitchStatus">{statusText}</div>
+            {waiting && (
+              <div className="dshAnywhereSwitchActions">
+                {activeAttempt.authorizeUrl !== undefined && (
+                  <ExternalLink className="dshAnywhereLinkButton" href={activeAttempt.authorizeUrl}>
+                    {t('在浏览器中打开', 'Open in browser')}
+                  </ExternalLink>
+                )}
+                <Button
+                  variant="outline"
+                  disabled={busy.has('cancel')}
+                  onClick={() => { void run('cancel', ANYWHERE_ACCOUNT_ROUTES.cancel, { id: activeAttempt.id }) }}
+                >
+                  {t('取消', 'Cancel')}
+                </Button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="dshAnywhereSwitchFooter">
+            <Button variant="outline" disabled={opening} onClick={handleClose}>
+              {t('取消', 'Cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              disabled={opening}
+              data-tokens-anywhere-site={targetEdition}
+              onClick={() => { void signIn(targetControl, { edition: targetEdition }) }}
+            >
+              {opening ? t('正在打开…', 'Opening…') : t('确认', 'Confirm')}
+            </Button>
+          </div>
+        )}
+
+        {failure !== undefined && (
+          <p className="dshAnywhereLoginError" role="alert">{problemText(failure, t)}</p>
+        )}
+      </div>
+    </Modal>
   )
 }
 
@@ -588,6 +610,8 @@ export function AnywhereAccountSettings({ language, modelSettings, placement, wa
   const [refreshingModels, setRefreshingModels] = useState(false)
   const [foregroundTick, setForegroundTick] = useState(0)
   const [avatarRetryTick, setAvatarRetryTick] = useState(0)
+  const [siteSwitchOpen, setSiteSwitchOpen] = useState(false)
+  const [switchBaselineAttemptId, setSwitchBaselineAttemptId] = useState<string | undefined>()
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
@@ -726,10 +750,24 @@ export function AnywhereAccountSettings({ language, modelSettings, placement, wa
   }, [run])
 
   const signedInEdition = state?.account !== undefined ? originEdition(state.origin) : undefined
+  const canSwitchInHeader = frame === 'section' && signedInEdition !== undefined && state?.canSwitchEdition === true
   const signedInCustomHost = (() => {
     if (state?.account === undefined || signedInEdition !== undefined) return undefined
     try { return new URL(state.origin).host } catch { return undefined }
   })()
+
+  useEffect(() => {
+    if (!canSwitchInHeader) setSiteSwitchOpen(false)
+  }, [canSwitchInHeader])
+
+  const openSiteSwitch = useCallback((): void => {
+    setSwitchBaselineAttemptId(state?.attempt?.id)
+    setSiteSwitchOpen(true)
+  }, [state?.attempt?.id])
+
+  const closeSiteSwitch = useCallback((): void => {
+    setSiteSwitchOpen(false)
+  }, [])
 
   return (
     <div className="dshAnywherePage" data-tokens-anywhere="" data-frame={frame}>
@@ -739,15 +777,40 @@ export function AnywhereAccountSettings({ language, modelSettings, placement, wa
         <header className="dshAnywhereHeader" data-window-drag={frame === 'page' ? '' : undefined}>
           {frame === 'page' ? <h1>Tokens Anywhere</h1> : <h2>Tokens Anywhere</h2>}
           <Tag className="dshAnywhereStatusTag" tone="info">Beta</Tag>
-          {signedInEdition !== undefined && <Tag className="dshAnywhereStatusTag" tone="neutral">{editionLabel(signedInEdition, t)}</Tag>}
+          {signedInEdition !== undefined && (canSwitchInHeader ? (
+            <button
+              type="button"
+              className="dshAnywhereEditionTrigger"
+              aria-label={editionLabel(signedInEdition, t)}
+              data-tokens-anywhere-edition-switch={signedInEdition}
+              onClick={openSiteSwitch}
+            >
+              <Tag className="dshAnywhereStatusTag" tone="neutral">{editionLabel(signedInEdition, t)}</Tag>
+            </button>
+          ) : (
+            <Tag className="dshAnywhereStatusTag" tone="neutral">{editionLabel(signedInEdition, t)}</Tag>
+          ))}
           {signedInCustomHost !== undefined && <Tag className="dshAnywhereStatusTag" tone="neutral">{signedInCustomHost}</Tag>}
         </header>
+      )}
+      {canSwitchInHeader && (
+        <SiteSwitchModal
+          open={siteSwitchOpen}
+          currentEdition={signedInEdition}
+          attempt={state?.attempt}
+          initialAttemptId={switchBaselineAttemptId}
+          t={t}
+          busy={busy}
+          onClose={closeSiteSwitch}
+          run={run}
+          signIn={signIn}
+        />
       )}
       <div className="dshAnywhereSection">
         {state === undefined && !unreachable && <p className="dshAnywhereSecondary" role="status">{t('正在读取…', 'Loading…')}</p>}
         {unreachable && <p className="dshAnywhereError" role="alert">{t('暂时读不到账户状态。', 'The account state is unavailable right now.')}</p>}
         {error !== undefined && <p className="dshAnywhereError" role="alert">{problemText(error, t)}</p>}
-        {state !== undefined && state.account === undefined && <SignedOut state={state} t={t} language={language} busy={busy} run={run} signIn={signIn} notice={state.notice} />}
+        {state !== undefined && state.account === undefined && <SignedOut state={state} t={t} busy={busy} run={run} signIn={signIn} notice={state.notice} />}
         {state?.account !== undefined && (
           <SignedIn
             state={state} t={t} language={language} busy={busy} run={run} signIn={signIn} act={act}

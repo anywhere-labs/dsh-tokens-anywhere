@@ -1704,6 +1704,7 @@ describe('Anywhere account', () => {
       const signedIn = await account.snapshot()
       expect(signedIn.origin).toBe(TOKENS_ANYWHERE_CN_ORIGIN)
       expect(signedIn.editions).toBeUndefined()
+      expect(signedIn.canSwitchEdition).toBe(true)
       expect(signedIn.money).toEqual({ currency: 'CNY', localCurrency: false })
       expect(fake.providers['tokens-anywhere-deepseek']).toMatchObject({ baseURL: `${TOKENS_ANYWHERE_CN_ORIGIN}/v1` })
       account.dispose()
@@ -1853,14 +1854,80 @@ describe('Anywhere account', () => {
     }
   })
 
+  it('switches between China and international sites while signed in, revoking the old grant and preserving the existing session on failure', async () => {
+    const cnServer = fakeTokens(TOKENS_ANYWHERE_CN_ORIGIN)
+    const cnFetch = globalThis.fetch
+    cnServer.status = { currency: 'CNY', providers: ['deepseek'] }
+    cnServer.models = { chat: ['deepseek-v4-pro'], anthropic: [] }
+    const globalServer = fakeTokens(TOKENS_ANYWHERE_ORIGIN)
+    const globalFetch = globalThis.fetch
+    globalServer.status = { currency: 'USD', providers: ['deepseek', 'anthropic'] }
+    globalServer.models = { chat: ['deepseek-v4-pro'], anthropic: ['claude-sonnet-4-6'] }
+    globalServer.keySecret = 'sk-ta-global-key-0001'
+    vi.stubGlobal('fetch', vi.fn((input: string | URL, init?: RequestInit) => {
+      const origin = new URL(String(input)).origin
+      return origin === TOKENS_ANYWHERE_CN_ORIGIN ? cnFetch(input, init) : globalFetch(input, init)
+    }))
+    const fake = services()
+    const account = new AnywhereAccount(fake.credentials as never, fake.settings as never, fake.shell as never, TOKENS_ANYWHERE_CN_ORIGIN)
+    try {
+      await account.start()
+      const cnAttempt = await account.begin('cn')
+      const cnUrl = new URL(cnAttempt.authorizeUrl)
+      cnServer.challenge = cnUrl.searchParams.get('code_challenge') ?? ''
+      cnServer.redirectUri = cnUrl.searchParams.get('redirect_uri') ?? ''
+      await get(`${cnServer.redirectUri}?code=the-code&iss=${encodeURIComponent(TOKENS_ANYWHERE_CN_ORIGIN)}&state=${cnUrl.searchParams.get('state')}`)
+      expect((await account.snapshot())).toMatchObject({ origin: TOKENS_ANYWHERE_CN_ORIGIN, canSwitchEdition: true, money: { currency: 'CNY' } })
+      await account.setCustom({ enabled: true })
+
+      // A failed or cancelled switch to the international site leaves the China account, key, custom flag, and routes intact.
+      const failedGlobal = await account.begin('global')
+      const failedUrl = new URL(failedGlobal.authorizeUrl)
+      expect(failedUrl.origin).toBe(TOKENS_ANYWHERE_ORIGIN)
+      await get(`${failedUrl.searchParams.get('redirect_uri')}?error=access_denied&iss=${encodeURIComponent(TOKENS_ANYWHERE_ORIGIN)}&state=${failedUrl.searchParams.get('state')}`)
+      expect(await account.snapshot()).toMatchObject({
+        origin: TOKENS_ANYWHERE_CN_ORIGIN,
+        custom: true,
+        attempt: { phase: 'cancelled', error: { code: 'denied' } },
+      })
+      expect(fake.providers['tokens-anywhere-deepseek']).toMatchObject({ baseURL: `${TOKENS_ANYWHERE_CN_ORIGIN}/v1` })
+      expect(cnServer.revoked).toEqual([])
+
+      // Completing a switch to the international site replaces routes, resets custom mode, switches currency, and revokes the old CN refresh token.
+      const globalAttempt = await account.begin('global')
+      const globalUrl = new URL(globalAttempt.authorizeUrl)
+      globalServer.challenge = globalUrl.searchParams.get('code_challenge') ?? ''
+      globalServer.redirectUri = globalUrl.searchParams.get('redirect_uri') ?? ''
+      const reply = await get(`${globalServer.redirectUri}?code=the-code&iss=${encodeURIComponent(TOKENS_ANYWHERE_ORIGIN)}&state=${globalUrl.searchParams.get('state')}`)
+      expect(reply).toMatchObject({ status: 302, location: `${TOKENS_ANYWHERE_ORIGIN}/oauth/done/` })
+      const switched = await account.snapshot()
+      expect(switched).toMatchObject({
+        origin: TOKENS_ANYWHERE_ORIGIN,
+        canSwitchEdition: true,
+        custom: false,
+        money: { currency: 'USD' },
+      })
+      expect(fake.refs.get(ANYWHERE_API_KEY_REF)).toBe('sk-ta-global-key-0001')
+      expect(fake.providers['tokens-anywhere-deepseek']).toMatchObject({ baseURL: `${TOKENS_ANYWHERE_ORIGIN}/v1` })
+      expect(fake.providers['tokens-anywhere-claude']).toMatchObject({ baseURL: TOKENS_ANYWHERE_ORIGIN })
+      await vi.waitFor(() => {
+        expect(cnServer.revoked).toEqual(['ta_rt_1'])
+      })
+    } finally {
+      account.dispose()
+    }
+  })
+
   it('keeps a single fixed origin when an override is configured, even if an edition is passed', async () => {
-    fakeTokens()
+    const server = fakeTokens()
     const fake = services()
     const account = newAccount(fake)
     try {
       expect((await account.snapshot()).editions).toBeUndefined()
       const attempt = await account.begin('cn')
       expect(new URL(attempt.authorizeUrl).origin).toBe(ORIGIN)
+      await signIn(account, server)
+      expect((await account.snapshot()).canSwitchEdition).toBeUndefined()
     } finally {
       account.dispose()
     }
@@ -2536,8 +2603,8 @@ describe('Uninstall cleanup', () => {
   })
 })
 
-describe('signed-out login flow UI', () => {
-  it('keeps a single sign-in button without intro fluff and uses equal-weight split capsules without custom URL', () => {
+describe('signed-out login flow and hidden site switch UI', () => {
+  it('signs in directly to the China site without a signed-out site picker and hides site switching behind a China-exit prompt in Settings', () => {
     const accountSrc = readFileSync(join(import.meta.dirname, '../src/client/account.tsx'), 'utf8')
     const stylesSrc = readFileSync(join(import.meta.dirname, '../src/client/styles.ts'), 'utf8')
     expect(accountSrc).not.toContain('不需要填写 API Key')
@@ -2546,17 +2613,23 @@ describe('signed-out login flow UI', () => {
     expect(accountSrc).not.toContain('登录中国站')
     expect(accountSrc).not.toContain('使用自定义地址')
     expect(accountSrc).not.toContain('data-tokens-anywhere-custom-toggle')
+    expect(accountSrc).not.toContain('data-tokens-anywhere-site-modal=""')
+    expect(accountSrc).not.toContain('国内站和国际站分别独立计费')
+    expect(accountSrc).not.toContain('国际版（中国大陆以外地区）')
+    expect(accountSrc).not.toContain('汇聚全球前沿模型')
+    expect(accountSrc).not.toContain('切换到国际站')
     expect(accountSrc).toContain('data-tokens-anywhere-sign-in=""')
-    expect(accountSrc).toContain('data-tokens-anywhere-site-modal=""')
-    expect(accountSrc).toContain('data-tokens-anywhere-site={edition}')
-    expect(accountSrc).toContain('国际版（中国大陆以外地区）')
-    expect(accountSrc).toContain('中国版（中国大陆地区）')
-    expect(accountSrc).toContain('汇聚全球前沿模型')
-    expect(accountSrc).toContain('连接国内顶尖模型')
+    expect(accountSrc).toContain("void signIn('sign-in-cn', { edition: 'cn' })")
+    expect(accountSrc).toContain("frame === 'section' && signedInEdition !== undefined && state?.canSwitchEdition === true")
+    expect(accountSrc).toContain('data-tokens-anywhere-edition-switch={signedInEdition}')
+    expect(accountSrc).toContain('data-tokens-anywhere-site-switch-modal=""')
+    expect(accountSrc).toContain('data-tokens-anywhere-site={targetEdition}')
+    expect(accountSrc).toContain('是否退出中国站？')
+    expect(accountSrc).toContain('是否切回中国站？')
     expect(accountSrc).not.toContain('体验金')
+    expect(stylesSrc).toContain('.dshAnywhereEditionTrigger')
+    expect(stylesSrc).toContain('.dshAnywhereSwitchFooter')
     expect(stylesSrc).toContain('[data-anywhere-login-ui]')
-    expect(stylesSrc).toContain('.dshAnywhereLoginSplitBtn')
-    expect(stylesSrc).toContain('.dshAnywhereWordmark')
     expect(stylesSrc).toContain('corner-shape: round;')
   })
 })
