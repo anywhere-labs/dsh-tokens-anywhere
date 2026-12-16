@@ -469,8 +469,37 @@ export interface AnywhereMoneyDisplay {
   readonly cnyRate?: number
 }
 
-/** Usage ranges the page offers, in days. */
-export type AnywhereUsageRange = 7 | 30
+/** Usage ranges the page offers (`1`, `7`, `30`, `90`), plus `365` for the full-year heatmap window. */
+export type AnywhereUsageRange = 1 | 7 | 30 | 90 | 365
+
+/** Maximum Beijing calendar days accepted in a single Tokens Anywhere `/api/v1/usage/daily` request (`MaxUsageDays = 92`). */
+export const MAX_USAGE_QUERY_DAYS = 92
+
+/** Parse a `days` query parameter into a supported usage range; missing or unknown values default to `30`. */
+export function parseAnywhereUsageRange(raw: string | null | undefined): AnywhereUsageRange {
+  switch (raw) {
+    case '1': return 1
+    case '7': return 7
+    case '90': return 90
+    case '365': return 365
+    default: return 30
+  }
+}
+
+/** Split an ordered list of Beijing `YYYY-MM-DD` dates into contiguous chunks within {@link MAX_USAGE_QUERY_DAYS}. */
+export function usageDateChunks(dates: readonly string[], maxDays = MAX_USAGE_QUERY_DAYS): { from: string; to: string }[] {
+  if (dates.length === 0) return []
+  const size = Math.max(1, Math.min(MAX_USAGE_QUERY_DAYS, Math.floor(maxDays)))
+  const chunks: { from: string; to: string }[] = []
+  for (let start = 0; start < dates.length; start += size) {
+    const end = Math.min(dates.length - 1, start + size - 1)
+    chunks.push({ from: dates[start]!, to: dates[end]! })
+  }
+  return chunks
+}
+
+/** Metric displayed by the daily trend chart and usage heatmap. */
+export type AnywhereUsageMetric = 'amount' | 'tokens' | 'requests'
 
 export interface AnywhereUsageTotals {
   readonly requests: number
@@ -482,14 +511,22 @@ export interface AnywhereUsageTotals {
   readonly amount: string
 }
 
+/** One Beijing day of summarized usage, with per-model breakdowns for spend, requests and tokens. */
+export interface AnywhereUsageDay extends AnywhereUsageTotals {
+  readonly date: string
+  readonly byModel: Readonly<Record<string, string>>
+  readonly byModelRequests: Readonly<Record<string, number>>
+  readonly byModelTokens: Readonly<Record<string, number>>
+}
+
 /** The usage board's data, per Beijing day as Tokens Anywhere bills. */
 export interface AnywhereUsage {
   readonly days: AnywhereUsageRange
   readonly from: string
   readonly to: string
   readonly totals: AnywhereUsageTotals
-  /** Every day of the range, oldest first, days without use included, with its spend per model. */
-  readonly daily: readonly (AnywhereUsageTotals & { readonly date: string; readonly byModel: Readonly<Record<string, string>> })[]
+  /** Every day of the range, oldest first, days without use included, with its spend, requests and tokens per model. */
+  readonly daily: readonly AnywhereUsageDay[]
   /** Per model, costliest first. */
   readonly models: readonly (AnywhereUsageTotals & { readonly model: string })[]
 }
@@ -513,6 +550,39 @@ export interface AnywhereUsageRows {
   /** Every date of the range, oldest first. */
   readonly dates: readonly string[]
   readonly rows: readonly TokensUsageRow[]
+}
+
+/** Slice the trailing `days` window from a wider {@link AnywhereUsageRows} payload without hitting the Host again. */
+export function sliceAnywhereUsageRows(read: AnywhereUsageRows, days: AnywhereUsageRange): AnywhereUsageRows {
+  if (read.dates.length <= days && read.days === days) return read
+  const dates = read.dates.slice(-days)
+  const allowed = new Set(dates)
+  return {
+    days,
+    dates,
+    rows: read.rows.filter(row => allowed.has(row.date)),
+  }
+}
+
+/**
+ * Trim leading zero-usage dates before the earliest active day for the "All" view, keeping every active day through
+ * today so charts and daily averages reflect actual account history instead of empty pre-signup months.
+ */
+export function trimLeadingEmptyUsageRows(read: AnywhereUsageRows): AnywhereUsageRows {
+  const activeDates = new Set<string>()
+  for (const row of read.rows) {
+    const tokens = row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWrite5mTokens + row.cacheWrite1hTokens
+    if (row.requests > 0 || moneyUnits(row.amountCharged) > 0 || tokens > 0) activeDates.add(row.date)
+  }
+  const firstActive = read.dates.findIndex(date => activeDates.has(date))
+  if (firstActive <= 0) return read
+  const dates = read.dates.slice(firstActive)
+  const allowed = new Set(dates)
+  return {
+    days: read.days,
+    dates,
+    rows: read.rows.filter(row => allowed.has(row.date)),
+  }
 }
 
 const BEIJING_OFFSET_MS = 8 * 3_600_000
@@ -564,6 +634,8 @@ export function summarizeAnywhereUsage({ days, dates, rows }: AnywhereUsageRows,
   const total = empty()
   const byDate = new Map(dates.map(date => [date, empty()]))
   const byDateModel = new Map(dates.map(date => [date, new Map<string, number>()]))
+  const byDateModelRequests = new Map(dates.map(date => [date, new Map<string, number>()]))
+  const byDateModelTokens = new Map(dates.map(date => [date, new Map<string, number>()]))
   const byModel = new Map<string, Sum>()
   for (const row of rows) {
     const day = byDate.get(row.date)
@@ -573,6 +645,11 @@ export function summarizeAnywhereUsage({ days, dates, rows }: AnywhereUsageRows,
     add(day, row)
     const spent = byDateModel.get(row.date)!
     spent.set(model, (spent.get(model) ?? 0) + moneyUnits(row.amountCharged))
+    const reqs = byDateModelRequests.get(row.date)!
+    reqs.set(model, (reqs.get(model) ?? 0) + row.requests)
+    const toks = byDateModelTokens.get(row.date)!
+    const rowTokens = row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWrite5mTokens + row.cacheWrite1hTokens
+    toks.set(model, (toks.get(model) ?? 0) + rowTokens)
     add(total, row)
     const sum = byModel.get(model) ?? empty()
     add(sum, row)
@@ -583,10 +660,222 @@ export function summarizeAnywhereUsage({ days, dates, rows }: AnywhereUsageRows,
     daily: dates.map(date => ({
       date, ...done(byDate.get(date)!),
       byModel: Object.fromEntries([...byDateModel.get(date)!].map(([model, units]) => [model, formatMoneyUnits(units)])),
+      byModelRequests: Object.fromEntries(byDateModelRequests.get(date)!),
+      byModelTokens: Object.fromEntries(byDateModelTokens.get(date)!),
     })),
     models: [...byModel.entries()].sort(([a, x], [b, y]) => y.units - x.units || y.requests - x.requests || a.localeCompare(b))
       .map(([model, sum]) => ({ model, ...done(sum) })),
   }
+}
+
+/** Total tokens across input, output and cache for a usage summary. */
+export function totalUsageTokens(totals: AnywhereUsageTotals): number {
+  return totals.inputTokens + totals.outputTokens + totals.cacheTokens
+}
+
+/** Integer-safe numeric intensity value of a day for a given metric (spend in millionths of the site's currency). */
+export function usageDayMetricValue(day: AnywhereUsageTotals, metric: AnywhereUsageMetric): number {
+  switch (metric) {
+    case 'amount': return moneyUnits(day.amount)
+    case 'tokens': return totalUsageTokens(day)
+    case 'requests': return day.requests
+  }
+}
+
+/** Whether a day had any recorded usage (requests, spend or tokens). */
+export function isActiveUsageDay(day: AnywhereUsageTotals): boolean {
+  return day.requests > 0 || moneyUnits(day.amount) > 0 || totalUsageTokens(day) > 0
+}
+
+/** Activity and daily-average statistics across an ordered daily series (oldest first). */
+export interface AnywhereActivityStats {
+  readonly totalDays: number
+  readonly activeDays: number
+  readonly longestStreak: number
+  /** Consecutive active days ending on today, or on yesterday if today has no usage yet. */
+  readonly currentStreak: number
+  readonly dailyAverageAmount: string
+  readonly activeAverageAmount: string
+  readonly dailyAverageRequests: number
+  readonly dailyAverageTokens: number
+  readonly peakDate: string | undefined
+  readonly peakAmount: string
+  readonly peakRequests: number
+  readonly peakTokens: number
+}
+
+/** Compute activity, streak, daily average and peak metrics for an ordered daily usage series. */
+export function summarizeAnywhereActivity(daily: readonly AnywhereUsageDay[]): AnywhereActivityStats {
+  const totalDays = daily.length
+  let activeDays = 0
+  let longestStreak = 0
+  let run = 0
+  let totalUnits = 0
+  let totalRequests = 0
+  let totalTokens = 0
+  let peakDate: string | undefined
+  let peakUnits = 0
+  let peakRequests = 0
+  let peakTokens = 0
+
+  for (const day of daily) {
+    const units = moneyUnits(day.amount)
+    const tokens = totalUsageTokens(day)
+    totalUnits += units
+    totalRequests += day.requests
+    totalTokens += tokens
+    if (isActiveUsageDay(day)) {
+      activeDays += 1
+      run += 1
+      if (run > longestStreak) longestStreak = run
+    } else {
+      run = 0
+    }
+    if (units > peakUnits || (peakDate === undefined && isActiveUsageDay(day))) {
+      peakUnits = units
+      peakDate = day.date
+    }
+    if (day.requests > peakRequests) peakRequests = day.requests
+    if (tokens > peakTokens) peakTokens = tokens
+  }
+
+  let currentStreak = 0
+  if (totalDays > 0) {
+    let cursor = totalDays - 1
+    if (!isActiveUsageDay(daily[cursor]!) && cursor > 0 && isActiveUsageDay(daily[cursor - 1]!)) {
+      cursor -= 1
+    }
+    while (cursor >= 0 && isActiveUsageDay(daily[cursor]!)) {
+      currentStreak += 1
+      cursor -= 1
+    }
+  }
+
+  return {
+    totalDays,
+    activeDays,
+    longestStreak,
+    currentStreak,
+    dailyAverageAmount: formatMoneyUnits(totalDays > 0 ? Math.round(totalUnits / totalDays) : 0),
+    activeAverageAmount: formatMoneyUnits(activeDays > 0 ? Math.round(totalUnits / activeDays) : 0),
+    dailyAverageRequests: totalDays > 0 ? totalRequests / totalDays : 0,
+    dailyAverageTokens: totalDays > 0 ? Math.round(totalTokens / totalDays) : 0,
+    peakDate,
+    peakAmount: formatMoneyUnits(peakUnits),
+    peakRequests,
+    peakTokens,
+  }
+}
+
+export type HeatmapLevel = 0 | 1 | 2 | 3 | 4
+
+/**
+ * Bucket non-negative daily metric values into 5 heatmap levels (`0` for empty, `1..4` for active).
+ * Uses quartile thresholds when 4+ active days exist so one outlier spike never flattens normal activity.
+ */
+export function usageHeatmapLevels(values: readonly number[]): HeatmapLevel[] {
+  const positive = values.filter(value => value > 0).sort((a, b) => a - b)
+  if (positive.length === 0) return values.map(() => 0)
+  const max = positive[positive.length - 1]!
+  if (positive.length < 4 || positive[0] === max) {
+    return values.map((value) => {
+      if (value <= 0) return 0
+      const ratio = value / max
+      if (ratio <= 0.25) return 1
+      if (ratio <= 0.5) return 2
+      if (ratio <= 0.75) return 3
+      return 4
+    })
+  }
+  const quantile = (p: number): number => positive[Math.min(positive.length - 1, Math.floor((positive.length - 1) * p))]!
+  const q1 = quantile(0.25)
+  const q2 = quantile(0.5)
+  const q3 = quantile(0.75)
+  return values.map((value) => {
+    if (value <= 0) return 0
+    if (value <= q1) return 1
+    if (value <= q2) return 2
+    if (value <= q3) return 3
+    return 4
+  })
+}
+
+export interface HeatmapCell {
+  readonly day: AnywhereUsageDay
+  readonly level: HeatmapLevel
+  readonly value: number
+  /** Monday = 0 .. Sunday = 6. */
+  readonly weekday: number
+  readonly column: number
+  readonly isToday: boolean
+}
+
+export interface HeatmapMonthLabel {
+  readonly column: number
+  readonly year: number
+  /** 1-based calendar month (1..12). */
+  readonly month: number
+}
+
+export interface UsageHeatmapGrid {
+  readonly columns: readonly (readonly (HeatmapCell | undefined)[])[]
+  readonly monthLabels: readonly HeatmapMonthLabel[]
+  readonly cells: readonly HeatmapCell[]
+}
+
+/** ISO weekday index (Monday = 0 .. Sunday = 6) for a `YYYY-MM-DD` Beijing calendar date. */
+function isoWeekday(date: string): number {
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay()
+  return (day + 6) % 7
+}
+
+/** Build a Monday-through-Sunday calendar heatmap matrix from an ordered daily series (oldest first). */
+export function buildUsageHeatmapGrid(daily: readonly AnywhereUsageDay[], metric: AnywhereUsageMetric): UsageHeatmapGrid {
+  if (daily.length === 0) return { columns: [], monthLabels: [], cells: [] }
+  const values = daily.map(day => usageDayMetricValue(day, metric))
+  const levels = usageHeatmapLevels(values)
+  const leading = isoWeekday(daily[0]!.date)
+  const totalSlots = leading + daily.length
+  const columnCount = Math.ceil(totalSlots / 7)
+  const columns: (HeatmapCell | undefined)[][] = Array.from({ length: columnCount }, () => Array<HeatmapCell | undefined>(7).fill(undefined))
+  const cells: HeatmapCell[] = []
+  const monthLabels: HeatmapMonthLabel[] = []
+  let lastMonthKey = ''
+
+  for (let index = 0; index < daily.length; index++) {
+    const day = daily[index]!
+    const slot = leading + index
+    const column = Math.floor(slot / 7)
+    const weekday = slot % 7
+    const cell: HeatmapCell = {
+      day,
+      level: levels[index]!,
+      value: values[index]!,
+      weekday,
+      column,
+      isToday: index === daily.length - 1,
+    }
+    columns[column]![weekday] = cell
+    cells.push(cell)
+
+    const year = Number(day.date.slice(0, 4))
+    const month = Number(day.date.slice(5, 7))
+    const monthKey = `${year}-${month}`
+    if (monthKey !== lastMonthKey) {
+      const prev = monthLabels[monthLabels.length - 1]
+      if (prev === undefined) {
+        monthLabels.push({ column, year, month })
+      } else if (monthLabels.length === 1 && prev.column === 0 && column <= 2) {
+        // Replace a narrow partial leading month at column 0 so the first full month (e.g. Jan) is never skipped.
+        monthLabels[0] = { column, year, month }
+      } else if (column - prev.column >= 3) {
+        monthLabels.push({ column, year, month })
+      }
+      lastMonthKey = monthKey
+    }
+  }
+
+  return { columns, monthLabels, cells }
 }
 
 /** One model of Tokens Anywhere's public price list (`GET /api/v1/pricing`). */

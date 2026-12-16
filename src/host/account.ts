@@ -14,7 +14,8 @@ import { credentialKey, credentialRef, type CredentialProvider } from '@deepseek
 import type { SettingsForms } from '@deepseek-ai/dsh-settings'
 import {
   ANYWHERE_ACCOUNT_ROUTES, ANYWHERE_API_KEY_REF, ANYWHERE_EDITIONS, TOKENS_ANYWHERE_CN_ORIGIN, TOKENS_ANYWHERE_ORIGINS,
-  TOKENS_ANYWHERE_URL_VARIABLE, beijingDates, isProductionTokensOrigin, sanitizeAvatarUrl, tokensAnywhereOverride,
+  TOKENS_ANYWHERE_URL_VARIABLE, beijingDates, isProductionTokensOrigin, parseAnywhereUsageRange, sanitizeAvatarUrl,
+  tokensAnywhereOverride, usageDateChunks,
   type AnywhereAccountSnapshot, type AnywhereCurrency, type AnywhereEdition, type AnywhereLandingPricing,
   type AnywhereMoneyDisplay, type AnywhereProblem, type AnywhereSignInPhase, type AnywhereSite, type AnywhereUsageRows,
 } from '../account.ts'
@@ -972,13 +973,19 @@ export class AnywhereAccount {
     }
   }
 
-  /** The account's usage for the last 7 or 30 Beijing days, by day and model. */
+  /** The account's usage for the last 1, 7, 30, 90 or 365 Beijing days, by day and model. */
   async usage(query: URLSearchParams): Promise<AnywhereUsageRows> {
     const account = await this.account()
     if (account === undefined || this.sessionEnded) throw new AnywhereError('session-ended')
-    const days = query.get('days') === '7' ? 7 : 30
-    const { from, to, dates } = beijingDates(days, new Date())
-    return { days, dates, rows: await this.api(account.origin).dailyUsage(from, to, this.lifetime.signal) }
+    const days = parseAnywhereUsageRange(query.get('days'))
+    const { dates } = beijingDates(days, new Date())
+    const chunks = usageDateChunks(dates)
+    const api = this.api(account.origin)
+    if (chunks.length === 1) {
+      return { days, dates, rows: await api.dailyUsage(chunks[0]!.from, chunks[0]!.to, this.lifetime.signal) }
+    }
+    const parts = await Promise.all(chunks.map(chunk => api.dailyUsage(chunk.from, chunk.to, this.lifetime.signal)))
+    return { days, dates, rows: parts.flat() }
   }
 
   /**

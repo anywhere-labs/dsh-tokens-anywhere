@@ -232,3 +232,14 @@ export function usageTicks(max: number): number[] {
   for (let index = 0; ticks.length === 0 || ticks[ticks.length - 1]! < max; index++) ticks.push(Number((index * step).toPrecision(12)))
   return ticks
 }
+
+/** Clean integer y-axis ticks for a request or token count up to at least `max`, starting at zero. */
+export function usageCountTicks(max: number): number[] {
+  if (max <= 0) return [0]
+  const rough = max / 3
+  const power = 10 ** Math.floor(Math.log10(Math.max(1, rough)))
+  const step = Math.max(1, Math.round([1, 2, 5, 10].map(factor => factor * power).find(candidate => candidate >= rough) ?? power * 10))
+  const ticks: number[] = []
+  for (let index = 0; ticks.length === 0 || ticks[ticks.length - 1]! < max; index++) ticks.push(index * step)
+  return ticks
+}

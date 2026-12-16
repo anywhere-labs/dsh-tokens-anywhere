@@ -463,57 +463,155 @@ body[data-ds-dark-theme] [data-anywhere-login-ui],
 .dshAnywhereBoard[data-loading] { opacity: .5; }
 .dshAnywhereStats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .dshAnywhereStat {
-  display: flex; flex-direction: column; min-width: 0; padding: 12px 16px;
+  display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 12px 16px;
   border: .5px solid var(--dsw-alias-settings-card-stroke);
   border-radius: var(--dsw-radius-xl);
   background: var(--dsw-alias-settings-card-fill);
 }
-.dshAnywhereStatValue { overflow: hidden; font-size: 20px; font-weight: 500; line-height: 30px; text-overflow: ellipsis; white-space: nowrap; }
-.dshAnywhereStatDetail { font-size: 12px; line-height: 18px; }
+.dshAnywhereStatHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; }
+.dshAnywhereStatValue {
+  overflow: hidden; font-size: 20px; font-weight: 500; line-height: 30px;
+  font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap;
+}
+.dshAnywhereStatDetail {
+  overflow: hidden; font-size: 12px; line-height: 18px;
+  font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap;
+}
 .dshAnywhereUsageCard { margin: 0; padding: 12px 16px; }
-.dshAnywherePanelTitle { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; margin-bottom: 8px; font-weight: 500; }
+.dshAnywherePanelTitle { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-height: 28px; margin-bottom: 8px; font-weight: 500; }
+.dshAnywhereTitleGroup { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.dshAnywhereCardControls { display: inline-flex; flex: none; align-items: center; gap: 6px; }
+.dshAnywhereMetricTabs { flex: 0 0 auto; width: fit-content; }
+.dshAnywhereMetricTabs [role="tab"] { padding: 0 10px; font-size: 12px; white-space: nowrap; }
 .dshAnywhereEmpty { padding: 28px 0; color: var(--dsw-alias-label-tertiary); text-align: center; }
 .dshAnywhereChart { position: relative; width: 100%; }
 .dshAnywhereChart svg { display: block; overflow: visible; }
 .dshAnywhereGrid { stroke: var(--dsw-alias-border-l2); stroke-width: 1; shape-rendering: crispEdges; }
 .dshAnywhereTick { fill: var(--dsw-alias-label-tertiary); font-size: 11px; font-variant-numeric: tabular-nums; }
-.dshAnywherePeak { fill: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 500; pointer-events: none; }
+.dshAnywherePeak { fill: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 500; pointer-events: none; font-variant-numeric: tabular-nums; }
 .dshAnywhereBoard {
   --dsh-anywhere-series-1: #2a78d6; --dsh-anywhere-series-2: #eb6834; --dsh-anywhere-series-3: #1baf7a;
   --dsh-anywhere-series-4: #eda100; --dsh-anywhere-series-5: #e87ba4; --dsh-anywhere-series-other: #a3a3a3;
+  --dsh-anywhere-heat-0: var(--dsw-alias-bg-module-platform);
+  --dsh-anywhere-heat-1: #dbeafe; --dsh-anywhere-heat-2: #93c5fd; --dsh-anywhere-heat-3: #4b8fe2; --dsh-anywhere-heat-4: #1f63bc;
+  --dsh-anywhere-heat-stroke: color-mix(in srgb, var(--dsw-alias-border-l2) 70%, transparent);
 }
-body[data-ds-dark-theme] .dshAnywhereBoard {
+body[data-ds-dark-theme] .dshAnywhereBoard,
+.dark .dshAnywhereBoard {
   --dsh-anywhere-series-1: #3987e5; --dsh-anywhere-series-2: #d95926; --dsh-anywhere-series-3: #199e70;
   --dsh-anywhere-series-4: #c98500; --dsh-anywhere-series-5: #d55181; --dsh-anywhere-series-other: #5c5c5c;
+  --dsh-anywhere-heat-0: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 85%, transparent);
+  --dsh-anywhere-heat-1: #162944; --dsh-anywhere-heat-2: #1f4477; --dsh-anywhere-heat-3: #2d68b8; --dsh-anywhere-heat-4: #5299f2;
+  --dsh-anywhere-heat-stroke: color-mix(in srgb, var(--dsw-alias-border-l2) 55%, transparent);
 }
 .dshAnywhereBar { fill: ${SERIES}; }
 .dshAnywhereStack[data-active] { opacity: .78; }
+.dshAnywhereTodayDist { display: flex; flex-direction: column; gap: 4px; padding: 8px 0 2px; }
+.dshAnywhereTodayBar {
+  display: flex; align-items: stretch; gap: 2px; width: 100%; height: 18px;
+  border-radius: var(--dsw-radius-sm, 6px); overflow: hidden;
+}
+.dshAnywhereTodayBarSeg {
+  display: flex; align-items: center; justify-content: center; min-width: 4px; border-radius: 3px;
+  transition: opacity 120ms ease; cursor: default;
+}
+.dshAnywhereTodayBarSeg[data-dimmed] { opacity: .35; }
+.dshAnywhereTodayBarPct { color: #ffffff; font-size: 10px; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; user-select: none; }
 .dshAnywhereSwatch { flex: none; width: 8px; height: 8px; border-radius: 2px; }
 .dshAnywhereLegend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 12px; line-height: 18px; }
-.dshAnywhereLegend li { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.dshAnywhereLegend li { display: inline-flex; align-items: center; gap: 6px; min-width: 0; transition: opacity 120ms ease; }
+.dshAnywhereLegend li[data-dimmed] { opacity: .45; }
 .dshAnywhereLegendName { max-width: 200px; overflow: hidden; color: var(--dsw-alias-label-primary); text-overflow: ellipsis; white-space: nowrap; }
 .dshAnywhereLegendValue { color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+.dshAnywhereHeatmapHead { margin-bottom: 10px; }
+.dshAnywhereHeatmapSummary {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  color: var(--dsw-alias-label-tertiary); font-size: 12px; font-weight: 400; line-height: 18px; font-variant-numeric: tabular-nums;
+}
+.dshAnywhereDot { opacity: .6; }
+.dshAnywhereHeatmapFrame { position: relative; width: 100%; }
+.dshAnywhereHeatmapScroll { width: 100%; overflow-x: auto; overflow-y: visible; padding-bottom: 2px; }
+.dshAnywhereHeatmapCanvas { position: relative; margin: 0 auto; }
+.dshAnywhereHeatmapCanvas svg { display: block; overflow: visible; }
+.dshAnywhereHeatCell {
+  fill: var(--dsh-anywhere-heat-0); stroke: var(--dsh-anywhere-heat-stroke); stroke-width: .75;
+  cursor: pointer; outline: none; transition: opacity 100ms ease, stroke 100ms ease;
+}
+.dshAnywhereHeatCell[data-level="1"] { fill: var(--dsh-anywhere-heat-1); stroke: transparent; }
+.dshAnywhereHeatCell[data-level="2"] { fill: var(--dsh-anywhere-heat-2); stroke: transparent; }
+.dshAnywhereHeatCell[data-level="3"] { fill: var(--dsh-anywhere-heat-3); stroke: transparent; }
+.dshAnywhereHeatCell[data-level="4"] { fill: var(--dsh-anywhere-heat-4); stroke: transparent; }
+.dshAnywhereHeatCell[data-today] { stroke: var(--dsh-anywhere-series-1); stroke-width: 1.4; }
+.dshAnywhereHeatCell[data-selected],
+.dshAnywhereHeatCell[data-active],
+.dshAnywhereHeatCell:focus-visible { stroke: var(--dsw-alias-label-primary); stroke-width: 1.5; }
+.dshAnywhereHeatmapFoot {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  margin-top: 10px; padding-top: 8px; border-top: .5px solid var(--dsw-alias-border-l2);
+  font-size: 12px; line-height: 18px;
+}
+.dshAnywhereHeatmapHint { font-size: 12px; }
+.dshAnywhereHeatmapPinned {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0;
+  color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums;
+}
+.dshAnywhereHeatmapPinnedDate { color: var(--dsw-alias-label-primary); font-weight: 500; }
+.dshAnywhereHeatmapPinnedStats { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.dshAnywhereHeatmapPinnedStats strong { color: var(--dsw-alias-label-primary); font-weight: 500; }
+.dshAnywhereHeatmapPinnedModels { color: var(--dsw-alias-label-tertiary); }
+.dshAnywherePinnedClear {
+  display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0;
+  border: 0; border-radius: var(--dsw-radius-xs, 4px); background: transparent;
+  color: var(--dsw-alias-label-tertiary); cursor: pointer;
+}
+.dshAnywherePinnedClear:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.dshAnywhereHeatLegend {
+  display: inline-flex; flex: none; align-items: center; gap: 4px; margin-left: auto;
+  color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px;
+}
+.dshAnywhereHeatSwatch {
+  width: 10px; height: 10px; border-radius: 2.5px; box-sizing: border-box;
+  background: var(--dsh-anywhere-heat-0); border: .5px solid var(--dsh-anywhere-heat-stroke);
+}
+.dshAnywhereHeatSwatch[data-level="1"] { background: var(--dsh-anywhere-heat-1); border-color: transparent; }
+.dshAnywhereHeatSwatch[data-level="2"] { background: var(--dsh-anywhere-heat-2); border-color: transparent; }
+.dshAnywhereHeatSwatch[data-level="3"] { background: var(--dsh-anywhere-heat-3); border-color: transparent; }
+.dshAnywhereHeatSwatch[data-level="4"] { background: var(--dsh-anywhere-heat-4); border-color: transparent; }
 .dshAnywhereTooltipRow { display: flex; align-items: center; gap: 6px; }
 .dshAnywhereTooltipValue { margin-left: auto; padding-left: 12px; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
+.dshAnywhereTooltipMeta { color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
 .dshAnywhereHit { outline: none; cursor: default; }
 .dshAnywhereHit:focus-visible { stroke: var(--dsw-alias-label-tertiary); stroke-width: 1; }
 .dshAnywhereTooltip {
-  position: absolute; z-index: 2; display: flex; flex-direction: column;
-  min-width: 96px; padding: 6px 10px; pointer-events: none;
+  position: absolute; z-index: 3; display: flex; flex-direction: column; gap: 2px;
+  min-width: 112px; padding: 7px 10px; pointer-events: none;
   border: .5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-1); box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
   color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; white-space: nowrap;
 }
 .dshAnywhereTooltip[data-before] { transform: translateX(-100%); }
-.dshAnywhereTooltip strong { color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 500; }
-.dshAnywhereTooltipDate { color: var(--dsw-alias-label-tertiary); }
+.dshAnywhereTooltip strong { color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.dshAnywhereTooltipDate { color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+.dshAnywhereDateCell { display: inline-flex; align-items: center; gap: 6px; }
+.dshAnywhereModelCount { font-size: 12px; font-weight: 400; line-height: 18px; }
+.dshAnywhereModelCell { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.dshAnywhereModelCellName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dshAnywhereShareCell { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.dshAnywhereShareTrack {
+  display: inline-block; width: 42px; height: 5px; border-radius: 999px; overflow: hidden;
+  background: var(--dsw-alias-bg-module-platform);
+}
+.dshAnywhereShareFill { display: block; height: 100%; border-radius: 999px; }
+.dshAnywhereSharePct { min-width: 34px; text-align: right; color: var(--dsw-alias-label-secondary); }
 .dshAnywhereTableFrame { overflow-x: auto; }
 .dshAnywhereTable { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 18px; }
 .dshAnywhereTable th, .dshAnywhereTable td { padding: 6px 0 6px 12px; text-align: right; white-space: nowrap; font-weight: 400; font-variant-numeric: tabular-nums; }
-.dshAnywhereTable th:first-child { max-width: 220px; overflow: hidden; padding-left: 0; text-align: left; text-overflow: ellipsis; }
+.dshAnywhereTable th:first-child { max-width: 240px; overflow: hidden; padding-left: 0; text-align: left; text-overflow: ellipsis; }
 .dshAnywhereTable thead th { color: var(--dsw-alias-label-tertiary); }
 .dshAnywhereTable tbody tr { border-top: .5px solid var(--dsw-alias-border-l2); }
 .dshAnywhereTable tbody th { color: var(--dsw-alias-label-primary); font-variant-numeric: normal; }
+.dshAnywhereTable tfoot tr { border-top: .5px solid var(--dsw-alias-border-l3); }
+.dshAnywhereTable tfoot th, .dshAnywhereTable tfoot td { padding-top: 8px; color: var(--dsw-alias-label-primary); font-weight: 500; }
 .dshAnywhereRangeNote { font-size: 12px; line-height: 18px; text-align: right; }
 @media (max-width: 640px) {
   .dshAnywhereStats { grid-template-columns: minmax(0, 1fr); }

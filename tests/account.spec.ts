@@ -6,17 +6,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import {
-  ANYWHERE_ACCOUNT_ROUTES, ANYWHERE_API_KEY_REF, ANYWHERE_ROUTE_IDS, TOKENS_ANYWHERE_CN_ORIGIN, TOKENS_ANYWHERE_ORIGIN,
-  anywhereFamilyName, anywhereProviderFamily, anywhereRoutes, beijingDates, commonThinkingLevel, conversationProviders,
-  defaultPricedModels, diffAnywhereModels, geminiHasBothFormats, isAnywhereRoute, landingPricedModels, nonChatModelIds,
-  offeredAnywhereModels, planAnywhereModels, providerDisplayNames, sanitizeAvatarUrl, stableJson, summarizeAnywhereUsage,
-  tokensAnywhereOrigin, tokensAnywhereOverride, type AnywherePlacementState, type PiAiRoute,
+  ANYWHERE_ACCOUNT_ROUTES, ANYWHERE_API_KEY_REF, ANYWHERE_ROUTE_IDS, MAX_USAGE_QUERY_DAYS, TOKENS_ANYWHERE_CN_ORIGIN,
+  TOKENS_ANYWHERE_ORIGIN, anywhereFamilyName, anywhereProviderFamily, anywhereRoutes, beijingDates,
+  buildUsageHeatmapGrid, commonThinkingLevel, conversationProviders, defaultPricedModels, diffAnywhereModels,
+  geminiHasBothFormats, isAnywhereRoute, landingPricedModels, nonChatModelIds, offeredAnywhereModels,
+  parseAnywhereUsageRange, planAnywhereModels, providerDisplayNames, sanitizeAvatarUrl, sliceAnywhereUsageRows,
+  stableJson, summarizeAnywhereActivity, summarizeAnywhereUsage, tokensAnywhereOrigin, tokensAnywhereOverride,
+  trimLeadingEmptyUsageRows, usageDateChunks, usageHeatmapLevels, type AnywherePlacementState, type PiAiRoute,
 } from '../src/account.ts'
 import { apply as applyClient } from '../src/client/index.ts'
 import { formatLandingUnitPrice } from '../src/client/landing-pricing.tsx'
 import {
   ANYWHERE_PLACEMENT_CHANGED_EVENT, anywherePlacement, formatAmount, formatCount, formatMoney, formatTokenLimit,
-  formatYuanOf, isAnywherePlacementState, modelsUpdateText, moneyFormat, usageTicks,
+  formatYuanOf, isAnywherePlacementState, modelsUpdateText, moneyFormat, usageCountTicks, usageTicks,
 } from '../src/client/shared.ts'
 import {
   AnywhereAccount, LoopbackCallback, installAnywhereAccount, openProfileConfiguration, type CallbackResult,
@@ -570,6 +572,101 @@ describe('usage', () => {
     expect(usageTicks(0.0053)).toEqual([0, 0.01])
     expect(usageTicks(0.2874)).toEqual([0, 0.1, 0.2, 0.3])
     expect(usageTicks(137)).toEqual([0, 50, 100, 150])
+    expect(usageCountTicks(0)).toEqual([0])
+    expect(usageCountTicks(1)).toEqual([0, 1])
+    expect(usageCountTicks(3)).toEqual([0, 1, 2, 3])
+    expect(usageCountTicks(1400)).toEqual([0, 500, 1000, 1500])
+    expect(usageCountTicks(1594)).toEqual([0, 1000, 2000])
+  })
+
+  it('parses usage ranges, chunks long windows within server limits, and slices trailing windows', () => {
+    expect(parseAnywhereUsageRange('1')).toBe(1)
+    expect(parseAnywhereUsageRange('7')).toBe(7)
+    expect(parseAnywhereUsageRange('30')).toBe(30)
+    expect(parseAnywhereUsageRange('90')).toBe(90)
+    expect(parseAnywhereUsageRange('365')).toBe(365)
+    expect(parseAnywhereUsageRange(null)).toBe(30)
+    expect(parseAnywhereUsageRange('999')).toBe(30)
+
+    const year = beijingDates(365, new Date('2026-12-16T04:00:00Z'))
+    const chunks = usageDateChunks(year.dates)
+    expect(chunks).toHaveLength(4)
+    expect(chunks[0]?.from).toBe(year.from)
+    expect(chunks[chunks.length - 1]?.to).toBe(year.to)
+    for (const chunk of chunks) {
+      const spanDays = (Date.parse(`${chunk.to}T00:00:00Z`) - Date.parse(`${chunk.from}T00:00:00Z`)) / 86_400_000 + 1
+      expect(spanDays).toBeGreaterThanOrEqual(1)
+      expect(spanDays).toBeLessThanOrEqual(MAX_USAGE_QUERY_DAYS)
+    }
+
+    const full = {
+      days: 365 as const,
+      dates: ['2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16'],
+      rows: [
+        { date: '2026-12-13', model: 'm1', requests: 2, inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, amountCharged: '0.100000' },
+        { date: '2026-12-16', model: 'm1', requests: 5, inputTokens: 200, outputTokens: 50, cacheReadTokens: 10, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, amountCharged: '0.250000' },
+      ],
+    }
+    const todayOnly = sliceAnywhereUsageRows(full, 1)
+    expect(todayOnly.days).toBe(1)
+    expect(todayOnly.dates).toEqual(['2026-12-16'])
+    expect(todayOnly.rows).toHaveLength(1)
+    const todaySummary = summarizeAnywhereUsage(todayOnly)
+    expect(todaySummary.daily[0]?.byModelRequests).toEqual({ m1: 5 })
+    expect(todaySummary.daily[0]?.byModelTokens).toEqual({ m1: 260 })
+
+    const trimmed = trimLeadingEmptyUsageRows({
+      days: 365,
+      dates: ['2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16'],
+      rows: full.rows,
+    })
+    expect(trimmed.dates).toEqual(['2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16'])
+    expect(trimmed.rows).toHaveLength(2)
+  })
+
+  it('computes activity streaks, daily averages, heatmap buckets, and calendar grid alignment', () => {
+    const mk = (date: string, amount: string, requests: number) => ({
+      date, model: 'm1', requests, inputTokens: requests * 100, outputTokens: requests * 20,
+      cacheReadTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, amountCharged: amount,
+    })
+    // 2026-12-14 is Monday .. 2026-12-20 is Sunday; Dec 20 has 0 usage so current streak preserves Dec 18-19 (2 days).
+    const dates = ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20']
+    const usage = summarizeAnywhereUsage({
+      days: 7,
+      dates,
+      rows: [
+        mk('2026-12-14', '0.100000', 2),
+        mk('2026-12-15', '0.200000', 4),
+        mk('2026-12-16', '0.300000', 6),
+        mk('2026-12-18', '0.400000', 8),
+        mk('2026-12-19', '5.000000', 50),
+      ],
+    })
+    const stats = summarizeAnywhereActivity(usage.daily)
+    expect(stats.activeDays).toBe(5)
+    expect(stats.totalDays).toBe(7)
+    expect(stats.longestStreak).toBe(3)
+    expect(stats.currentStreak).toBe(2)
+    expect(stats.peakDate).toBe('2026-12-19')
+    expect(stats.peakAmount).toBe('5.000000')
+    expect(stats.activeAverageAmount).toBe('1.200000')
+
+    // Quartile bucketing keeps moderate active days visible even with a single large outlier spike.
+    expect(usageHeatmapLevels([0, 10, 20, 30, 40, 5000])).toEqual([0, 1, 1, 2, 3, 4])
+    expect(usageHeatmapLevels([0, 0, 0])).toEqual([0, 0, 0])
+
+    const grid = buildUsageHeatmapGrid(usage.daily, 'amount')
+    expect(grid.columns).toHaveLength(1)
+    expect(grid.cells).toHaveLength(7)
+    expect(grid.cells[0]?.weekday).toBe(0) // Monday
+    expect(grid.cells[6]?.weekday).toBe(6) // Sunday
+    expect(grid.cells[6]?.isToday).toBe(true)
+    expect(grid.monthLabels).toEqual([{ column: 0, year: 2026, month: 12 }])
+
+    // Full-year grid replaces a short partial leading month so all 12 full months stay labeled cleanly.
+    const yearDates = beijingDates(365, new Date('2026-12-16T04:00:00Z')).dates
+    const yearGrid = buildUsageHeatmapGrid(summarizeAnywhereUsage({ days: 365, dates: yearDates, rows: [] }).daily, 'amount')
+    expect(yearGrid.monthLabels.map(item => item.month)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
   })
 })
 
@@ -1068,6 +1165,19 @@ describe('Anywhere account', () => {
       expect(results[1].days).toBe(30)
       expect(server.usageQueries[0]?.has('keyId')).toBe(false)
       expect(server.usageQueries[0]?.get('groupBy')).toBe('model')
+
+      // Full-year queries split cleanly into chunks within the server's 92-day limit; single-day stays one query.
+      server.usageQueries.length = 0
+      const todayRes = await account.usage(new URLSearchParams({ days: '1' }))
+      expect(todayRes.days).toBe(1)
+      expect(todayRes.dates).toHaveLength(1)
+      expect(server.usageQueries).toHaveLength(1)
+
+      server.usageQueries.length = 0
+      const yearRes = await account.usage(new URLSearchParams({ days: '365' }))
+      expect(yearRes.days).toBe(365)
+      expect(yearRes.dates).toHaveLength(365)
+      expect(server.usageQueries).toHaveLength(4)
     } finally {
       account.dispose()
     }
