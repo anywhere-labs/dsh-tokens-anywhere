@@ -967,6 +967,18 @@ export function AnywhereUsageBoard({ state, t, language, models, money: display 
             />
           </div>
 
+          {history !== undefined && history.daily.length > 0 && (
+            <UsageHeatmap
+              daily={history.daily}
+              series={series}
+              other={other}
+              metric={metric}
+              t={t}
+              language={language}
+              format={money}
+            />
+          )}
+
           <figure className="dshAnywhereUsageCard" id={`${boardId}-trend`}>
             <figcaption className="dshAnywherePanelTitle">
               <span>{trendTitle}</span>
@@ -1001,18 +1013,6 @@ export function AnywhereUsageBoard({ state, t, language, models, money: display 
               )
             ) : <DailyTable daily={usage.daily} todayDate={today?.date} t={t} language={language} format={money} />}
           </figure>
-
-          {history !== undefined && history.daily.length > 0 && (
-            <UsageHeatmap
-              daily={history.daily}
-              series={series}
-              other={other}
-              metric={metric}
-              t={t}
-              language={language}
-              format={money}
-            />
-          )}
 
           {usage.models.length > 0 && (
             <div className="dshAnywhereUsageCard">
