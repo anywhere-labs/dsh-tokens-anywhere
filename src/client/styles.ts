@@ -621,11 +621,19 @@ body[data-ds-dark-theme] .dshAnywhereBoard,
 .dshAnywherePage {
   --dsh-anywhere-connect-gradient: linear-gradient(100deg, #5d6f96 0%, #766d96 55%, #917386 100%);
   --dsh-anywhere-gold-gradient: linear-gradient(110deg, #8a7e67 0%, #685e49 32%, #857860 55%, #5f5542 78%, #8a7e67 100%);
+  --dsh-anywhere-discount: #d9480f;
+  --dsh-anywhere-discount-gradient: linear-gradient(100deg, #d9480f 0%, #e8590c 55%, #f08c00 100%);
+  --dsh-anywhere-discount-bg: rgb(217 72 15 / 10%);
+  --dsh-anywhere-discount-border: rgb(217 72 15 / 24%);
 }
 body[data-ds-dark-theme] .dshAnywherePage,
 .dark .dshAnywherePage {
   --dsh-anywhere-connect-gradient: linear-gradient(100deg, #c0c9dc 0%, #c9c2dc 55%, #d6c5d0 100%);
   --dsh-anywhere-gold-gradient: linear-gradient(110deg, #ddd7cc 0%, #b8ae9b 30%, #d2c9b8 54%, #a89e8b 78%, #ddd7cc 100%);
+  --dsh-anywhere-discount: #ff8a4c;
+  --dsh-anywhere-discount-gradient: linear-gradient(100deg, #ff7a45 0%, #ff9a52 55%, #ffc069 100%);
+  --dsh-anywhere-discount-bg: rgb(255 138 76 / 14%);
+  --dsh-anywhere-discount-border: rgb(255 138 76 / 30%);
 }
 .dshAnywhereLandingWordmark {
   display: inline-block; flex: none; height: 19px; aspect-ratio: 5670 / 942;
@@ -686,6 +694,11 @@ body[data-ds-dark-theme] .dshAnywherePage,
   background-image: var(--dsh-anywhere-gold-gradient);
   -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
 }
+.dshAnywhereToneDiscount {
+  color: var(--dsh-anywhere-discount);
+  background-image: var(--dsh-anywhere-discount-gradient);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+}
 .dshAnywhereLandingError { margin-top: 16px; max-width: 560px; }
 .dshAnywhereLandingCtaRow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 26px; }
 .dshAnywherePage[data-frame="section"] .dshAnywhereLandingCtaRow { margin-top: 22px; }
@@ -736,27 +749,6 @@ body[data-ds-dark-theme] .dshAnywherePage,
 .dshAnywhereLandingHeroMeta {
   margin: 14px 0 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px;
 }
-.dshAnywhereLandingHighlights {
-  border-top: .5px solid var(--dsw-alias-border-l2); padding: 34px 0 40px;
-}
-.dshAnywherePage[data-frame="section"] .dshAnywhereLandingHighlights { padding: 28px 0 32px; }
-.dshAnywhereLandingGrid3 {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 32px;
-}
-.dshAnywhereLandingFeature { display: flex; flex-direction: column; min-width: 0; }
-.dshAnywhereLandingFeatureNum {
-  margin-bottom: 6px; color: var(--dsw-alias-label-tertiary);
-  font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums;
-}
-.dshAnywhereLandingFeatureTitle {
-  margin: 0; color: var(--dsw-alias-label-primary); font-size: 16px; font-weight: 600;
-  line-height: 24px; letter-spacing: -0.015em;
-}
-.dshAnywherePage[data-frame="section"] .dshAnywhereLandingFeatureTitle { font-size: 15px; line-height: 22px; }
-.dshAnywhereLandingFeatureBody {
-  margin: 8px 0 0; color: var(--dsw-alias-label-secondary); font-size: 14px; line-height: 23px;
-}
-.dshAnywherePage[data-frame="section"] .dshAnywhereLandingFeatureBody { font-size: 13.5px; line-height: 22px; }
 .dshAnywhereLandingPricing {
   border-top: .5px solid var(--dsw-alias-border-l2); padding: 38px 0 0;
 }
@@ -822,14 +814,30 @@ body[data-ds-dark-theme] .dshAnywherePage,
   color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums;
 }
 .dshAnywhereLandingProviderLabel { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.dshAnywhereLandingPriceStack {
+  display: inline-flex; flex-direction: column; align-items: flex-end; gap: 2px;
+}
 .dshAnywhereLandingPriceVal { position: relative; display: inline-block; }
-.dshAnywhereLandingStar {
-  position: absolute; top: -1px; left: 100%; padding-left: 2px;
-  color: var(--dsw-alias-label-tertiary); font-size: 11px;
+.dshAnywhereLandingOfficialPrice {
+  color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px;
+  text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--dsw-alias-label-tertiary) 65%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.dshAnywhereLandingRatioBadge {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 3px 9px; border-radius: 999px; corner-shape: round;
+  border: .5px solid var(--dsh-anywhere-discount-border);
+  background: var(--dsh-anywhere-discount-bg);
+  color: var(--dsh-anywhere-discount);
+  font-size: 12px; font-weight: 600; line-height: 18px;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .dshAnywhereLandingPriceFooter {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: 8px 20px; margin-top: 14px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px;
+}
+.dshAnywhereLandingPriceNotes {
+  display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right;
 }
 .dshAnywhereLandingTextLink {
   display: inline-flex; align-items: center; gap: 4px; color: var(--dsw-alias-label-secondary);
@@ -846,10 +854,11 @@ body[data-ds-dark-theme] .dshAnywherePage,
 }
 .dshAnywhereLandingSkeletonSub { height: 11px; margin-top: 5px; }
 .dshAnywhereLandingSkeletonNum { width: 48px; }
+.dshAnywhereLandingSkeletonBadge { width: 76px; height: 22px; border-radius: 999px; }
 @container (max-width: 620px) {
-  .dshAnywhereLandingGrid3 { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .dshAnywherePage .dshAnywhereLandingHeroTitle { font-size: 30px; }
   .dshAnywherePage .dshAnywhereLandingSectionTitle { font-size: 24px; }
+  .dshAnywhereLandingPriceNotes { align-items: flex-start; text-align: left; }
 }
 `
 

@@ -169,32 +169,6 @@ function SignedOut({ state, t, busy, run, signIn, notice, sidebarHiddenNotice }:
         </p>
       </section>
 
-      <section className="dshAnywhereLandingHighlights" aria-label={t('核心优势', 'Key highlights')}>
-        <div className="dshAnywhereLandingGrid3">
-          <div className="dshAnywhereLandingFeature">
-            <span className="dshAnywhereLandingFeatureNum">01</span>
-            <h2 className="dshAnywhereLandingFeatureTitle">{t('一键登录，零配置即用', 'Sign in once, zero setup')}</h2>
-            <p className="dshAnywhereLandingFeatureBody">
-              {t('不用到处注册、抄 Base URL 和 Key，也不用摸索协议格式；登录即自动配齐主流模型与思考、视觉、工具调用等原生能力。', 'No separate vendor sign-ups, base URLs, API keys, or protocol guesswork. Sign in to auto-configure leading models with thinking, vision, and tool calling ready.')}
-            </p>
-          </div>
-          <div className="dshAnywhereLandingFeature">
-            <span className="dshAnywhereLandingFeatureNum">02</span>
-            <h2 className="dshAnywhereLandingFeatureTitle">{t('一份余额通吃，花销实时可控', 'One balance, clear spend in DSH')}</h2>
-            <p className="dshAnywhereLandingFeatureBody">
-              {t('无需订阅、不必在多家平台分散充值压余额；一份余额随时切换所有模型，账户余量与分模型消耗就在 DSH 内实时可见，跑 Agent 任务心里有底。', 'No subscriptions and no stranded balances across providers. Switch models freely on one balance while tracking live credit and per-model agent spend right inside DSH.')}
-            </p>
-          </div>
-          <div className="dshAnywhereLandingFeature">
-            <span className="dshAnywhereLandingFeatureNum">03</span>
-            <h2 className="dshAnywhereLandingFeatureTitle">{t('价格优惠，新模型稳定跟进', 'Competitive pricing, steady updates')}</h2>
-            <p className="dshAnywhereLandingFeatureBody">
-              {t('按实际用量透明计费并支持高比例缓存命中折扣，长上下文任务更省钱；主流厂商新模型持续稳定上线，DSH 内一键即可同步使用。', 'Transparent pay-as-you-go rates with steep prompt-cache discounts for long-context agent runs. New flagship models roll out steadily and sync into DSH in one click.')}
-            </p>
-          </div>
-        </div>
-      </section>
-
       <LandingPriceSection t={t} />
     </div>
   )
