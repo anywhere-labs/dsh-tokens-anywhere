@@ -187,19 +187,17 @@ export async function readTokensSite(origin: string, signal: AbortSignal): Promi
   }
 }
 
-/** Public chat model price list for the signed-out landing page (`GET /api/v1/status`, `/api/v1/pricing`, `/api/v1/providers`). */
+/** Public China-site chat model price list for the signed-out landing page (`GET /api/v1/pricing`, `/api/v1/providers`). */
 export async function readTokensLandingPricing(origin: string, signal: AbortSignal): Promise<AnywhereLandingPricing> {
-  const [pricingReply, statusReply, providersReply] = await Promise.all([
+  const [pricingReply, providersReply] = await Promise.all([
     send(`${origin}/api/v1/pricing`, { headers: { accept: 'application/json' } }, signal),
-    send(`${origin}/api/v1/status`, { headers: { accept: 'application/json' } }, signal).catch(() => undefined),
     send(`${origin}/api/v1/providers`, { headers: { accept: 'application/json' } }, signal).catch(() => undefined),
   ])
   if (pricingReply.status !== 200) {
     throw new AnywhereError(pricingReply.status >= 500 ? 'server' : 'rejected', `HTTP ${pricingReply.status}`)
   }
-  const statusValue = statusReply?.status === 200 ? statusReply.body as { currency?: unknown } | undefined : undefined
-  const currency = statusValue?.currency === 'CNY' ? 'CNY' : 'USD'
-  const models = landingPricedModels(pricingReply.body, providersReply?.status === 200 ? providersReply.body : undefined)
+  const currency = 'CNY' as const
+  const models = landingPricedModels(pricingReply.body, providersReply?.status === 200 ? providersReply.body : undefined, currency)
   return { origin, currency, models }
 }
 

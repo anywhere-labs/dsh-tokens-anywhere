@@ -441,6 +441,14 @@ export interface AnywherePricedRow {
   readonly output: string
   /** True when the price varies by prompt length or time of day (marked with `*`). */
   readonly variable: boolean
+  /** Official API lowest-tier input price per 1M tokens in the same currency, when known and strictly higher. */
+  readonly officialInput?: string
+  /** Official API lowest-tier cached input price per 1M tokens in the same currency, when known. */
+  readonly officialCacheRead?: string
+  /** Official API lowest-tier output price per 1M tokens in the same currency, when known and strictly higher. */
+  readonly officialOutput?: string
+  /** Rounded ratio of Tokens Anywhere's price to the official API price (e.g. `0.45` = 0.45× official), when cheaper. */
+  readonly officialRatio?: number
 }
 
 /** Public chat model price list for the signed-out landing page (`GET /api/tokens-anywhere/pricing`). */
@@ -979,11 +987,73 @@ function rawProviderLabels(body: unknown): Record<string, string> {
   return labels
 }
 
+/** Official API list prices per 1M tokens (base/lowest tier) for live comparison on the landing page. */
+export interface OfficialModelPrice {
+  readonly input: string
+  readonly output: string
+  readonly cacheRead?: string
+}
+
+/**
+ * Published China-site official API list prices per 1M tokens (CNY) for live comparison on the landing page.
+ */
+export const OFFICIAL_MODEL_PRICES: Readonly<Record<string, OfficialModelPrice>> = {
+  // DeepSeek (off-peak CNY list; peak is 2/0.04/8 at the same 45% ratio)
+  'deepseek-flash': { input: '1', cacheRead: '0.02', output: '4' },
+  // MiniMax
+  'MiniMax-M4': { input: '5', cacheRead: '0.3', output: '20' },
+  'MiniMax-M3': { input: '2.1', cacheRead: '0.42', output: '8.4' },
+  'MiniMax-M3.1-Flash': { input: '1', cacheRead: '0.1', output: '4' },
+  // Zhipu GLM
+  'glm-5.3-flash': { input: '0.8', cacheRead: '0.23', output: '2.8' },
+  // Moonshot Kimi
+  'kimi-k3.1-pro': { input: '13', cacheRead: '1.3', output: '68' },
+}
+
+/**
+ * Compare a China-site model's live Tokens Anywhere CNY input/output rates against its official CNY list price.
+ * Returns undefined when currency is not CNY, when no official rate is known, or when the rounded ratio is not strictly below `1.00`.
+ */
+export function officialPriceComparison(
+  modelId: string,
+  input: string,
+  output: string,
+  currency: AnywhereCurrency = 'CNY',
+): Pick<AnywherePricedRow, 'officialInput' | 'officialCacheRead' | 'officialOutput' | 'officialRatio'> | undefined {
+  if (currency !== 'CNY') return undefined
+  const official = own(OFFICIAL_MODEL_PRICES, modelId)
+  if (official === undefined) return undefined
+  const inputNum = numericPrice(input)
+  const outputNum = numericPrice(output)
+  const refInputNum = numericPrice(official.input)
+  const refOutputNum = numericPrice(official.output)
+  if (
+    inputNum === undefined || outputNum === undefined || refInputNum === undefined || refOutputNum === undefined
+    || !(inputNum > 0 && outputNum > 0 && refInputNum > 0 && refOutputNum > 0)
+  ) {
+    return undefined
+  }
+  const ratio = (inputNum / refInputNum + outputNum / refOutputNum) / 2
+  const rounded = Math.round(ratio * 100) / 100
+  if (!(rounded > 0 && rounded < 1)) return undefined
+  return {
+    officialInput: official.input,
+    ...(official.cacheRead === undefined ? {} : { officialCacheRead: official.cacheRead }),
+    officialOutput: official.output,
+    officialRatio: rounded,
+  }
+}
+
 /**
  * Conversation models and their lowest-tier prices from Tokens Anywhere's public `GET /api/v1/pricing` (and optional
  * `GET /api/v1/providers`), formatted for the signed-out landing page. Video and non-conversation models are excluded.
+ * When `currency` is supplied, models with known official list prices also include official comparison fields.
  */
-export function landingPricedModels(pricing: unknown, providersBody?: unknown): AnywherePricedRow[] {
+export function landingPricedModels(
+  pricing: unknown,
+  providersBody?: unknown,
+  currency?: AnywhereCurrency,
+): AnywherePricedRow[] {
   const priced = defaultPricedModels(pricing)
   if (priced === undefined) return []
   const rawProfiles = (pricing as { profiles?: unknown } | undefined)?.profiles
@@ -1043,6 +1113,7 @@ export function landingPricedModels(pricing: unknown, providersBody?: unknown): 
       : undefined
     const providerLabel = own(providerLabels, family) ?? anywhereFamilyName(family, unknownNames)
     const variable = baseTiers.length > 1 || periods.length > 0
+    const official = currency === undefined ? undefined : officialPriceComparison(item.model, best.input, best.output, currency)
     rows.push({
       id: item.model,
       name,
@@ -1054,6 +1125,7 @@ export function landingPricedModels(pricing: unknown, providersBody?: unknown): 
       cacheRead: best.cacheRead,
       output: best.output,
       variable,
+      ...(official ?? {}),
     })
   }
   return rows.sort((a, b) => {

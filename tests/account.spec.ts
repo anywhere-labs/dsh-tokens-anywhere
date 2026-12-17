@@ -10,12 +10,15 @@ import {
   TOKENS_ANYWHERE_ORIGIN, anywhereFamilyName, anywhereProviderFamily, anywhereRoutes, beijingDates,
   buildUsageHeatmapGrid, commonThinkingLevel, conversationProviders, defaultPricedModels, diffAnywhereModels,
   geminiHasBothFormats, isAnywhereRoute, landingPricedModels, nonChatModelIds, offeredAnywhereModels,
-  parseAnywhereUsageRange, planAnywhereModels, providerDisplayNames, sanitizeAvatarUrl, sliceAnywhereUsageRows,
-  stableJson, summarizeAnywhereActivity, summarizeAnywhereUsage, tokensAnywhereOrigin, tokensAnywhereOverride,
-  trimLeadingEmptyUsageRows, usageDateChunks, usageHeatmapLevels, type AnywherePlacementState, type PiAiRoute,
+  officialPriceComparison, parseAnywhereUsageRange, planAnywhereModels, providerDisplayNames, sanitizeAvatarUrl,
+  sliceAnywhereUsageRows, stableJson, summarizeAnywhereActivity, summarizeAnywhereUsage, tokensAnywhereOrigin,
+  tokensAnywhereOverride, trimLeadingEmptyUsageRows, usageDateChunks, usageHeatmapLevels,
+  type AnywherePlacementState, type PiAiRoute,
 } from '../src/account.ts'
 import { apply as applyClient } from '../src/client/index.ts'
-import { formatLandingUnitPrice } from '../src/client/landing-pricing.tsx'
+import {
+  formatLandingUnitPrice, formatOfficialDiscountZh, formatOfficialPercentEn,
+} from '../src/client/landing-pricing.tsx'
 import {
   ANYWHERE_PLACEMENT_CHANGED_EVENT, anywherePlacement, formatAmount, formatCount, formatMoney, formatTokenLimit,
   formatYuanOf, isAnywherePlacementState, modelsUpdateText, moneyFormat, usageCountTicks, usageTicks,
@@ -3372,6 +3375,55 @@ describe('signed-out login flow and hidden site switch UI', () => {
     expect(formatLandingUnitPrice('1.632000', 'CNY')).toBe('¥1.632')
     expect(formatLandingUnitPrice('0', 'CNY')).toBe('¥0.00')
     expect(formatLandingUnitPrice('3.000000', 'USD')).toBe('$3.00')
+    expect(formatOfficialDiscountZh(0.45)).toBe('4.5')
+    expect(formatOfficialDiscountZh(0.6)).toBe('6')
+    expect(formatOfficialDiscountZh(0.68)).toBe('6.8')
+    expect(formatOfficialDiscountZh(0.75)).toBe('7.5')
+    expect(formatOfficialDiscountZh(0.78)).toBe('7.8')
+    expect(formatOfficialDiscountZh(0)).toBe('')
+    expect(formatOfficialPercentEn(0.45)).toBe('45%')
+    expect(formatOfficialPercentEn(0.6)).toBe('60%')
+    expect(formatOfficialPercentEn(0)).toBe('')
+
+    // Official comparison attaches per-model official rates and discount ratio for China-site CNY models only.
+    const cnyRows = landingPricedModels({
+      groups: [{
+        name: 'default',
+        models: [
+          {
+            model: 'deepseek-flash', provider: 'deepseek',
+            tiers: [{ input: '0.450000', output: '1.800000', cacheRead: '0.009000' }],
+            endpoints: ['chat_completions'],
+          },
+          {
+            model: 'MiniMax-M4', provider: 'minimax',
+            tiers: [{ input: '3.000000', output: '12.000000', cacheRead: '0.180000' }],
+            endpoints: ['messages'],
+          },
+          {
+            model: 'glm-5.3-flash', provider: 'glm',
+            tiers: [{ input: '0.543000', output: '1.899000', cacheRead: '0.156000' }],
+            endpoints: ['chat_completions'],
+          },
+          {
+            model: 'kimi-k3.1-pro', provider: 'kimi',
+            tiers: [{ input: '9.750000', output: '51.000000', cacheRead: '0.975000' }],
+            endpoints: ['chat_completions'],
+          },
+        ],
+      }],
+    }, undefined, 'CNY')
+    expect(cnyRows.map(row => [row.id, row.officialInput, row.officialOutput, row.officialRatio])).toEqual([
+      ['deepseek-flash', '1', '4', 0.45],
+      ['MiniMax-M4', '5', '20', 0.6],
+      ['glm-5.3-flash', '0.8', '2.8', 0.68],
+      ['kimi-k3.1-pro', '13', '68', 0.75],
+    ])
+
+    // Non-CNY, non-discounted, or unknown models omit official comparison fields.
+    expect(officialPriceComparison('deepseek-flash', '0.067500', '0.270000', 'USD')).toBeUndefined()
+    expect(officialPriceComparison('deepseek-flash', '1.000000', '4.000000', 'CNY')).toBeUndefined()
+    expect(officialPriceComparison('unknown-model', '1.000000', '4.000000', 'CNY')).toBeUndefined()
   })
 
   it('caches and coalesces landingPricing reads through Host', async () => {
@@ -3427,6 +3479,10 @@ describe('signed-out login flow and hidden site switch UI', () => {
           cacheRead: '0.009000',
           output: '1.800000',
           variable: false,
+          officialInput: '1',
+          officialCacheRead: '0.02',
+          officialOutput: '4',
+          officialRatio: 0.45,
         }],
       })
     } finally {
@@ -3434,20 +3490,40 @@ describe('signed-out login flow and hidden site switch UI', () => {
     }
   })
 
-  it('renders the v5 left-aligned landing page with top-right sidebar switch and live price table', () => {
+  it('renders the streamlined landing page without the three highlight paragraphs and with live official discount comparison', () => {
     const accountSrc = readFileSync(join(import.meta.dirname, '../src/client/account.tsx'), 'utf8')
     const pricingSrc = readFileSync(join(import.meta.dirname, '../src/client/landing-pricing.tsx'), 'utf8')
     const stylesSrc = readFileSync(join(import.meta.dirname, '../src/client/styles.ts'), 'utf8')
     expect(accountSrc).toContain('data-tokens-anywhere-landing=""')
     expect(accountSrc).toContain('data-tokens-anywhere-landing-sidebar=""')
-    expect(accountSrc).toContain('一键登录，零配置即用')
-    expect(accountSrc).toContain('一份余额通吃，花销实时可控')
-    expect(accountSrc).toContain('价格优惠，新模型稳定跟进')
+    expect(accountSrc).not.toContain('一键登录，零配置即用')
+    expect(accountSrc).not.toContain('一份余额通吃，花销实时可控')
+    expect(accountSrc).not.toContain('价格优惠，新模型稳定跟进')
+    expect(accountSrc).not.toContain('dshAnywhereLandingHighlights')
     expect(accountSrc).not.toContain('相比普通中转站')
     expect(accountSrc).not.toContain('查看模型价格')
     expect(pricingSrc).toContain('data-tokens-anywhere-landing-pricing=""')
+    expect(pricingSrc).toContain('ANYWHERE_ACCOUNT_ROUTES.pricing')
+    expect(pricingSrc).toContain('data-tokens-anywhere-lowest-discount={lowestDiscountZh}')
+    expect(pricingSrc).toContain('data-tokens-anywhere-model-discount={discountZh}')
+    expect(pricingSrc).toContain('低至官方 ${lowestDiscountZh} 折。')
+    expect(pricingSrc).toContain('dshAnywhereToneDiscount')
+    expect(pricingSrc).toContain('dshAnywhereLandingRatioBadge')
+    expect(pricingSrc).not.toContain('中国站')
+    expect(pricingSrc).not.toContain('国际站')
+    expect(pricingSrc).not.toContain('China site')
+    expect(pricingSrc).not.toContain('International site')
+    expect(pricingSrc).not.toContain('显示最低档价格')
+    expect(pricingSrc).not.toContain('Lowest tier shown')
+    expect(pricingSrc).not.toContain('dshAnywhereLandingStar')
+    expect(pricingSrc).not.toContain('美元 / 百万 Token')
+    expect(pricingSrc).not.toContain('USD per 1M tokens')
     expect(pricingSrc).not.toContain('dangerouslySetInnerHTML')
     expect(stylesSrc).toContain('.dshAnywhereLandingHeroTitle')
+    expect(stylesSrc).toContain('.dshAnywhereToneDiscount')
+    expect(stylesSrc).toContain('.dshAnywhereLandingRatioBadge')
+    expect(stylesSrc).not.toContain('.dshAnywhereLandingHighlights')
+    expect(stylesSrc).not.toContain('.dshAnywhereLandingStar')
     expect(stylesSrc).toContain('@container (max-width: 620px)')
   })
 })
