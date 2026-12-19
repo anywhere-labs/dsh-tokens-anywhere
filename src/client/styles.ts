@@ -623,8 +623,6 @@ body[data-ds-dark-theme] .dshAnywhereBoard,
   --dsh-anywhere-gold-gradient: linear-gradient(110deg, #8a7e67 0%, #685e49 32%, #857860 55%, #5f5542 78%, #8a7e67 100%);
   --dsh-anywhere-discount: #d9480f;
   --dsh-anywhere-discount-gradient: linear-gradient(100deg, #d9480f 0%, #e8590c 55%, #f08c00 100%);
-  --dsh-anywhere-discount-bg: rgb(217 72 15 / 10%);
-  --dsh-anywhere-discount-border: rgb(217 72 15 / 24%);
 }
 body[data-ds-dark-theme] .dshAnywherePage,
 .dark .dshAnywherePage {
@@ -632,8 +630,6 @@ body[data-ds-dark-theme] .dshAnywherePage,
   --dsh-anywhere-gold-gradient: linear-gradient(110deg, #ddd7cc 0%, #b8ae9b 30%, #d2c9b8 54%, #a89e8b 78%, #ddd7cc 100%);
   --dsh-anywhere-discount: #ff8a4c;
   --dsh-anywhere-discount-gradient: linear-gradient(100deg, #ff7a45 0%, #ff9a52 55%, #ffc069 100%);
-  --dsh-anywhere-discount-bg: rgb(255 138 76 / 14%);
-  --dsh-anywhere-discount-border: rgb(255 138 76 / 30%);
 }
 .dshAnywhereLandingWordmark {
   display: inline-block; flex: none; height: 19px; aspect-ratio: 5670 / 942;
@@ -823,15 +819,6 @@ body[data-ds-dark-theme] .dshAnywherePage,
   text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--dsw-alias-label-tertiary) 65%, transparent);
   font-variant-numeric: tabular-nums;
 }
-.dshAnywhereLandingRatioBadge {
-  display: inline-flex; align-items: center; justify-content: center;
-  padding: 3px 9px; border-radius: 999px; corner-shape: round;
-  border: .5px solid var(--dsh-anywhere-discount-border);
-  background: var(--dsh-anywhere-discount-bg);
-  color: var(--dsh-anywhere-discount);
-  font-size: 12px; font-weight: 600; line-height: 18px;
-  font-variant-numeric: tabular-nums; white-space: nowrap;
-}
 .dshAnywhereLandingPriceFooter {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: 8px 20px; margin-top: 14px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px;
@@ -854,7 +841,6 @@ body[data-ds-dark-theme] .dshAnywherePage,
 }
 .dshAnywhereLandingSkeletonSub { height: 11px; margin-top: 5px; }
 .dshAnywhereLandingSkeletonNum { width: 48px; }
-.dshAnywhereLandingSkeletonBadge { width: 76px; height: 22px; border-radius: 999px; }
 @container (max-width: 620px) {
   .dshAnywherePage .dshAnywhereLandingHeroTitle { font-size: 30px; }
   .dshAnywherePage .dshAnywhereLandingSectionTitle { font-size: 24px; }

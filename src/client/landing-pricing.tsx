@@ -123,7 +123,6 @@ export function LandingPriceSection({ t }: { t: Copy }) {
   if (!loading && (pricing === undefined || pricing.models.length === 0)) return null
 
   const currency: AnywhereCurrency = 'CNY'
-  const hasComparison = loading || lowestRatio !== undefined
   const lowestDiscountZh = lowestRatio === undefined ? undefined : formatOfficialDiscountZh(lowestRatio)
   const lowestPercentEn = lowestRatio === undefined ? undefined : formatOfficialPercentEn(lowestRatio)
   const lead = lowestRatio !== undefined
@@ -178,7 +177,6 @@ export function LandingPriceSection({ t }: { t: Copy }) {
               <th>{t('输入 / 1M', 'Input / 1M')}</th>
               <th>{t('缓存命中 / 1M', 'Cached / 1M')}</th>
               <th>{t('输出 / 1M', 'Output / 1M')}</th>
-              {hasComparison && <th>{t('对比官方', 'vs. Official')}</th>}
             </tr>
           </thead>
           <tbody>
@@ -196,77 +194,58 @@ export function LandingPriceSection({ t }: { t: Copy }) {
                 <td><span className="dshAnywhereLandingSkeletonLine dshAnywhereLandingSkeletonNum" /></td>
                 <td><span className="dshAnywhereLandingSkeletonLine dshAnywhereLandingSkeletonNum" /></td>
                 <td><span className="dshAnywhereLandingSkeletonLine dshAnywhereLandingSkeletonNum" /></td>
-                <td><span className="dshAnywhereLandingSkeletonLine dshAnywhereLandingSkeletonBadge" /></td>
               </tr>
             ))}
-            {!loading && visibleModels.map(model => {
-              const discountZh = model.officialRatio === undefined ? undefined : formatOfficialDiscountZh(model.officialRatio)
-              const percentEn = model.officialRatio === undefined ? undefined : formatOfficialPercentEn(model.officialRatio)
-              return (
-                <tr key={model.id}>
-                  <td>
-                    <div className="dshAnywhereLandingModelCell">
-                      <ProviderMark family={model.family} />
-                      <div className="dshAnywhereLandingModelMeta">
-                        <div className="dshAnywhereLandingModelNameRow">
-                          <span className="dshAnywhereLandingModelName">{model.name}</span>
-                          {model.contextWindow !== undefined && (
-                            <span className="dshAnywhereLandingCtxBadge">{formatTokenLimit(model.contextWindow)}</span>
-                          )}
-                        </div>
-                        <span className="dshAnywhereLandingProviderLabel">{model.providerLabel}</span>
+            {!loading && visibleModels.map(model => (
+              <tr key={model.id}>
+                <td>
+                  <div className="dshAnywhereLandingModelCell">
+                    <ProviderMark family={model.family} />
+                    <div className="dshAnywhereLandingModelMeta">
+                      <div className="dshAnywhereLandingModelNameRow">
+                        <span className="dshAnywhereLandingModelName">{model.name}</span>
+                        {model.contextWindow !== undefined && (
+                          <span className="dshAnywhereLandingCtxBadge">{formatTokenLimit(model.contextWindow)}</span>
+                        )}
                       </div>
+                      <span className="dshAnywhereLandingProviderLabel">{model.providerLabel}</span>
                     </div>
-                  </td>
-                  <td>
-                    <div className="dshAnywhereLandingPriceStack">
-                      <span className="dshAnywhereLandingPriceVal">
-                        {formatLandingUnitPrice(model.input, currency)}
+                  </div>
+                </td>
+                <td>
+                  <div className="dshAnywhereLandingPriceStack">
+                    <span className="dshAnywhereLandingPriceVal">
+                      {formatLandingUnitPrice(model.input, currency)}
+                    </span>
+                    {model.officialInput !== undefined && (
+                      <span className="dshAnywhereLandingOfficialPrice">
+                        {t('官方', 'Official')} {formatLandingUnitPrice(model.officialInput, currency)}
                       </span>
-                      {model.officialInput !== undefined && (
-                        <span className="dshAnywhereLandingOfficialPrice">
-                          {t('官方', 'Official')} {formatLandingUnitPrice(model.officialInput, currency)}
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="dshAnywhereLandingMutedNum">
-                    <div className="dshAnywhereLandingPriceStack">
-                      <span>{formatLandingUnitPrice(model.cacheRead, currency)}</span>
-                      {model.officialCacheRead !== undefined && (
-                        <span className="dshAnywhereLandingOfficialPrice">
-                          {t('官方', 'Official')} {formatLandingUnitPrice(model.officialCacheRead, currency)}
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td>
-                    <div className="dshAnywhereLandingPriceStack">
-                      <span>{formatLandingUnitPrice(model.output, currency)}</span>
-                      {model.officialOutput !== undefined && (
-                        <span className="dshAnywhereLandingOfficialPrice">
-                          {t('官方', 'Official')} {formatLandingUnitPrice(model.officialOutput, currency)}
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  {hasComparison && (
-                    <td>
-                      {discountZh !== undefined && percentEn !== undefined ? (
-                        <span
-                          className="dshAnywhereLandingRatioBadge"
-                          data-tokens-anywhere-model-discount={discountZh}
-                        >
-                          {t(`官方 ${discountZh} 折`, `${percentEn} of official`)}
-                        </span>
-                      ) : (
-                        <span className="dshAnywhereLandingMutedNum">—</span>
-                      )}
-                    </td>
-                  )}
-                </tr>
-              )
-            })}
+                    )}
+                  </div>
+                </td>
+                <td className="dshAnywhereLandingMutedNum">
+                  <div className="dshAnywhereLandingPriceStack">
+                    <span>{formatLandingUnitPrice(model.cacheRead, currency)}</span>
+                    {model.officialCacheRead !== undefined && (
+                      <span className="dshAnywhereLandingOfficialPrice">
+                        {t('官方', 'Official')} {formatLandingUnitPrice(model.officialCacheRead, currency)}
+                      </span>
+                    )}
+                  </div>
+                </td>
+                <td>
+                  <div className="dshAnywhereLandingPriceStack">
+                    <span>{formatLandingUnitPrice(model.output, currency)}</span>
+                    {model.officialOutput !== undefined && (
+                      <span className="dshAnywhereLandingOfficialPrice">
+                        {t('官方', 'Official')} {formatLandingUnitPrice(model.officialOutput, currency)}
+                      </span>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
